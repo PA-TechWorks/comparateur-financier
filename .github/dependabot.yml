@@ -1,8 +1,12 @@
+# Limite 0 : pas de propositions de routine, seulement les correctifs de sécurité
+# (si « Dependabot security updates » est activé dans les réglages du dépôt).
 version: 2
 updates:
   - package-ecosystem: pip
     directory: /
     schedule: {interval: monthly}
+    open-pull-requests-limit: 0
   - package-ecosystem: github-actions
     directory: /
     schedule: {interval: monthly}
+    open-pull-requests-limit: 0
