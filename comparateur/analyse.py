@@ -77,7 +77,12 @@ def position(valeur, quantiles):
 
 SUR_CA = ("marge_ebe", "resultat_courant_avant_impots_sur_ca", "caf_sur_ca",
           "poids_bfr_exploitation_sur_ca_jours")
-ZEROS_DOUTEUX = ("ratio_de_liquidite", "credit_clients_jours", "taux_d_endettement")
+ZEROS_DOUTEUX = ("ratio_de_liquidite", "credit_clients_jours", "taux_d_endettement",
+                 "capacite_de_remboursement")
+
+
+def est_simplifie(bilan):
+    return str(bilan.get("type_bilan")).upper() == "S"
 
 
 def signal(cle, bilan, quantiles, sens):
@@ -85,13 +90,16 @@ def signal(cle, bilan, quantiles, sens):
 
     Un endettement négatif vient de capitaux propres négatifs, et une capacité de
     remboursement négative d'une CAF négative : les juger « favorables » serait un contresens.
+    Pour un bilan simplifié, la source calcule l'autonomie avec les dettes (156 + 169) / 180,
+    et non avec les capitaux propres (142) : la valeur se lit à l'envers.
     """
     valeur = nombre(bilan.get(cle))
     ca = nombre(bilan.get("chiffre_d_affaires"))
     autonomie = nombre(bilan.get("autonomie_financiere"))
     caf = nombre(bilan.get("caf_sur_ca"))
     if valeur is not None and (
-        (cle in SUR_CA and (ca is None or ca <= 0))
+        (cle == "autonomie_financiere" and est_simplifie(bilan))
+        or (cle in SUR_CA and (ca is None or ca <= 0))
         or (cle == "taux_d_endettement" and (valeur < 0 or (autonomie is not None and autonomie < 0)))
         or (cle == "capacite_de_remboursement" and (valeur < 0 or (caf is not None and caf < 0)))
     ):
@@ -119,10 +127,13 @@ def alertes(bilan):
         messages.append("Une partie des comptes est confidentielle : des ratios peuvent manquer.")
     if not v.get("chiffre_d_affaires") or v["chiffre_d_affaires"] <= 0:
         messages.append("Chiffre d'affaires absent ou nul : les ratios rapportés au CA ne sont pas fiables.")
-    if v.get("autonomie_financiere") is not None and v["autonomie_financiere"] < 0:
-        messages.append("Autonomie financière négative : le taux d'endettement devient trompeur.")
+    if (v.get("taux_d_endettement") or 0) < 0 or (v.get("autonomie_financiere") or 0) < 0:
+        messages.append("Capitaux propres négatifs : le taux d'endettement devient trompeur.")
     if v.get("caf_sur_ca") is not None and v["caf_sur_ca"] < 0:
         messages.append("CAF négative : la capacité de remboursement n'a pas de sens.")
+    if est_simplifie(bilan) and v.get("autonomie_financiere") is not None:
+        messages.append("Comptes simplifiés : la source calcule l'autonomie financière avec les dettes, "
+                        "et non les capitaux propres. Ce ratio n'est donc pas jugé.")
     ca, rn = v.get("chiffre_d_affaires"), v.get("resultat_net")
     if ca and rn and ca > 0 and rn > ca:
         messages.append("Résultat net supérieur au CA : profil de holding probable, "

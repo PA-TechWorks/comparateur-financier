@@ -57,7 +57,7 @@ streamlit run app.py
 De l'open data public : [ratios financiers BCE/INPI](https://www.data.gouv.fr/datasets/ratios-financiers-bce-inpi), [indicateurs sectoriels](https://www.data.gouv.fr/datasets/indicateurs-sectoriels-financiers-bce-inpi) et [API Recherche d'entreprises](https://recherche-entreprises.api.gouv.fr/docs/). Aucun compte ni clé n'est nécessaire.
 
 **Comment le groupe de comparaison est-il choisi ?**
-Code NAF le plus précis disponible, même tranche de chiffre d'affaires, exercice le plus proche. Chaque groupe de la source compte au moins 50 bilans. Le groupe retenu est toujours affiché.
+Code NAF le plus précis disponible, même tranche de chiffre d'affaires (toutes tailles si le CA est confidentiel), exercice le plus proche. Chaque groupe de la source compte au moins 50 bilans. Le groupe retenu est toujours affiché.
 
 **Que veut dire « à surveiller » ?**
 Le ratio sort de la moitié centrale du secteur, du côté généralement défavorable. Le BFR, les stocks et la vétusté ne sont pas jugés, car leur lecture dépend de l'activité.
@@ -68,6 +68,9 @@ Le calcul existe, mais n'a pas de sens économique : endettement avec des capita
 **Mes recherches sont-elles envoyées quelque part ?**
 L'application tourne sur votre ordinateur. Seul le SIREN saisi est transmis aux API publiques citées ci-dessus.
 
+**D'où viennent les formules ?**
+De la [documentation officielle du jeu de données](https://data.economie.gouv.fr/explore/dataset/ratios_inpi_bce/information/), qui les donne case par case de la liasse fiscale. Deux pièges : la « vétusté » y mesure la part *non* amortie des immobilisations, et l'« autonomie financière » des comptes simplifiés y est calculée avec les dettes. L'application ne juge donc pas ce second ratio.
+
 **Une entreprise est introuvable, pourquoi ?**
 Ses comptes ne sont pas déposés, ou ils sont confidentiels.
 
@@ -76,7 +79,7 @@ Les ratios de l'entreprise restent affichés. Vous pouvez aussi importer vous-m�
 
 ## Limites
 
-- Projet étudiant, en version initiale. Les tests automatiques utilisent des données fictives et des réponses simulées : recoupez les résultats avec les comptes déposés.
+- Projet étudiant, en version initiale. Les tests automatiques utilisent des données fictives, et l'application a été essayée sur quelques vraies sociétés : recoupez les résultats avec les comptes déposés.
 - Les données sectorielles peuvent être plus anciennes que les comptes. L'écart est affiché.
 - Dans la source, un zéro peut cacher une donnée manquante. L'application le signale.
 - La comparaison est peu pertinente pour une holding ou des comptes consolidés.

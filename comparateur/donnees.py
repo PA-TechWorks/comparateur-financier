@@ -1,11 +1,14 @@
 """Accès aux données publiques et au mode démo."""
 import json
 import re
+import ssl
 import time
 from pathlib import Path
 
 import duckdb
 import requests
+import truststore
+from requests.adapters import HTTPAdapter
 
 from .analyse import QUANTILES, bornes_tranche, codes_naf, nombre
 
@@ -25,9 +28,26 @@ class DonneesIndisponibles(Exception):
     """Message destiné à l'utilisateur."""
 
 
+class _CertificatsDuSysteme(HTTPAdapter):
+    """Vérifie les connexions avec les certificats de Windows ou macOS.
+
+    Des antivirus et des réseaux d'entreprise ajoutent leur certificat au système :
+    sans cela, Python refuserait toutes les connexions."""
+
+    def init_poolmanager(self, *args, **kwargs):
+        kwargs["ssl_context"] = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        super().init_poolmanager(*args, **kwargs)
+
+
+def _get(url, **options):
+    session = requests.Session()
+    session.mount("https://", _CertificatsDuSysteme())
+    return session.get(url, **options)
+
+
 def _json(url, params):
     try:
-        r = requests.get(url, params=params, timeout=20)
+        r = _get(url, params=params, timeout=20)
         r.raise_for_status()
         return r.json()
     except (requests.RequestException, ValueError) as e:
@@ -66,7 +86,7 @@ def fichier_secteurs(demo=False):
         CACHE.parent.mkdir(exist_ok=True)
         partiel = CACHE.with_suffix(".part")
         try:
-            with requests.get(URL_SECTEURS, timeout=60, stream=True) as r:
+            with _get(URL_SECTEURS, timeout=60, stream=True) as r:
                 r.raise_for_status()
                 with partiel.open("wb") as f:
                     for bloc in r.iter_content(1 << 16):
@@ -103,7 +123,7 @@ class Secteurs:
         self.col_tranche = self._trouver(ids, lambda v: bornes_tranche(v) is not None
                                          and bool(re.search(r"[<>≤≥\-]", v)), 0.3)
         self.col_naf = self._trouver([c for c in ids if c not in (self.col_annee, self.col_tranche)],
-                                     lambda v: bool(codes_naf(v)), 0.8, prefere="naf")
+                                     lambda v: v == "*" or bool(codes_naf(v)), 0.8, prefere="naf")
         if not (self.col_annee and self.col_naf):
             raise DonneesIndisponibles("Format du fichier sectoriel non reconnu. Colonnes : "
                                        + ", ".join(ids))
@@ -119,7 +139,18 @@ class Secteurs:
         return None
 
     def cohorte(self, naf, ca, annee):
-        """Cherche la cohorte la plus proche : NAF précis d'abord, puis exercice le plus proche."""
+        """Cherche la cohorte la plus proche : NAF précis d'abord, puis exercice le plus proche.
+
+        Sans CA connu (souvent confidentiel, et noté 0 dans la source) ou sans groupe de même
+        taille, on se rabat sur le groupe « toutes tailles » du secteur, noté '*'."""
+        if ca is not None and ca > 0:
+            trouvee = self._chercher(naf, annee, lambda t: (b := bornes_tranche(t)) is not None
+                                     and b[0] <= ca < b[1])
+            if trouvee:
+                return trouvee
+        return self._chercher(naf, annee, lambda t: t == "*")
+
+    def _chercher(self, naf, annee, convient):
         naf_sql, annee_sql = _id(self.col_naf), _id(self.col_annee)
         for code in codes_naf(naf):
             curseur = self.db.execute(
@@ -130,12 +161,12 @@ class Secteurs:
                 [code, annee])
             noms = [d[0] for d in curseur.description]  # casse d'origine, utile pour les colonnes d'identification
             for ligne in (dict(zip(noms, x, strict=True)) for x in curseur.fetchall()):
-                bornes = bornes_tranche(ligne[self.col_tranche]) if self.col_tranche else None
-                if self.col_tranche and (bornes is None or ca is None
-                                         or not bornes[0] <= ca < bornes[1]):
+                tranche = str(ligne[self.col_tranche]).strip() if self.col_tranche else "*"
+                if self.col_tranche and not convient(tranche):
                     continue
                 return {"code": code, "annee": int(ligne[self.col_annee][:4]),
-                        "tranche": ligne[self.col_tranche] if self.col_tranche else "toutes tailles",
+                        "tranche": "toutes tailles" if tranche == "*" else tranche,
+                        "taille": nombre(ligne.get("cohorte")),
                         "ligne": ligne}
         return None
 

@@ -78,6 +78,34 @@ def test_nom_de_colonne_hostile(tmp_path):
     assert Secteurs(f).cohorte("43.21A", 3e6, 2022)["annee"] == 2022
 
 
+def test_autonomie_des_comptes_simplifies_non_jugee():
+    b = {"chiffre_d_affaires": 100, "autonomie_financiere": 80, "type_bilan": "S"}
+    assert signal("autonomie_financiere", b, Q, 1) == "non interprétable"
+    assert signal("autonomie_financiere", {**b, "type_bilan": "C"}, Q, 1) == "favorable"
+    assert "simplifiés" in " ".join(alertes(b))
+
+
+def test_dette_manquante_non_jugee_favorable():
+    b = {"chiffre_d_affaires": 100, "capacite_de_remboursement": 0, "caf_sur_ca": 14, "type_bilan": "K"}
+    assert signal("capacite_de_remboursement", b, (1, 2, 3, 4, 5), -1) == "à vérifier"
+
+
+def test_ca_confidentiel_compare_a_toutes_les_tailles(tmp_path):
+    f = tmp_path / "s.csv"
+    f.write_text("classe_naf;classe_ca;exercice;cohorte\n43;<2M;2021;60\n43;2M-10M;2021;55\n43;*;2021;300\n*;*;2021;900\n")
+    s = Secteurs(f)
+    assert s.cohorte("43.21A", 1e6, 2023)["tranche"] == "<2M"
+    for ca in (0, None, 9e7):
+        c = s.cohorte("43.21A", ca, 2023)
+        assert (c["tranche"], c["taille"]) == ("toutes tailles", 300)
+
+
+def test_certificats_du_systeme():
+    import truststore
+    adaptateur = donnees._CertificatsDuSysteme()
+    assert isinstance(adaptateur.poolmanager.connection_pool_kw["ssl_context"], truststore.SSLContext)
+
+
 def test_alertes():
     texte = " ".join(alertes({"chiffre_d_affaires": 100, "resultat_net": 500, "autonomie_financiere": -4,
                               "caf_sur_ca": -1, "ratio_de_liquidite": 0, "type_bilan": "K",
@@ -156,14 +184,14 @@ def test_cache_sectoriel_resiste_aux_pannes(tmp_path, monkeypatch):
     cache = tmp_path / "data" / "secteurs.csv"
     monkeypatch.setattr(donnees, "CACHE", cache)
     bon = (donnees.DEMO / "secteurs.csv").read_bytes()
-    monkeypatch.setattr(donnees.requests, "get", lambda *a, **k: Reponse(b"<html>panne</html>"))
+    monkeypatch.setattr(donnees, "_get", lambda *a, **k: Reponse(b"<html>panne</html>"))
     with pytest.raises(DonneesIndisponibles):
         fichier_secteurs()
     assert not cache.exists()
-    monkeypatch.setattr(donnees.requests, "get", lambda *a, **k: Reponse(bon))
+    monkeypatch.setattr(donnees, "_get", lambda *a, **k: Reponse(bon))
     assert fichier_secteurs().read_bytes() == bon
     os.utime(cache, (0, 0))  # cache périmé, puis panne : l'ancienne copie sert encore
-    monkeypatch.setattr(donnees.requests, "get", lambda *a, **k: Reponse(b"<html>panne</html>"))
+    monkeypatch.setattr(donnees, "_get", lambda *a, **k: Reponse(b"<html>panne</html>"))
     assert fichier_secteurs().read_bytes() == bon
 
 

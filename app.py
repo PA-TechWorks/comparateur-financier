@@ -54,7 +54,8 @@ def secteurs_importes(contenu):
 def evolution(bilans, type_bilan):
     """Courbe d'un ratio sur les exercices de même type de comptes."""
     memes = [b for b in bilans if b.get("type_bilan") == type_bilan]
-    dispo = [k for k in RATIOS if sum(nombre(b.get(k)) is not None for b in memes) >= 2]
+    lisibles = [k for k in RATIOS if not (k == "autonomie_financiere" and type_bilan == "S")]
+    dispo = [k for k in lisibles if sum(nombre(b.get(k)) is not None for b in memes) >= 2]
     if not dispo:
         return
     st.subheader("Évolution")
@@ -98,8 +99,10 @@ ca = nombre(bilan.get("chiffre_d_affaires"))
 
 st.header(ent["nom"])
 a, b, c = st.columns(3)
-a.metric("Chiffre d'affaires", euros(ca))
-b.metric("EBE", euros(nombre(bilan.get("ebe"))))
+# Un compte de résultat confidentiel est noté 0 dans la source.
+masque = not ca and str(bilan.get("confidentiality") or "Public").lower() != "public"
+a.metric("Chiffre d'affaires", euros(None if masque else ca))
+b.metric("EBE", euros(None if masque else nombre(bilan.get("ebe"))))
 c.metric("Résultat net", euros(nombre(bilan.get("resultat_net"))))
 for m in alertes(bilan):
     st.warning(m)
@@ -134,7 +137,10 @@ if cohorte is None:
 
 st.subheader("Position dans le secteur")
 st.caption(f"Groupe de comparaison : NAF {cohorte['code']}, CA {cohorte['tranche']}, "
-           f"exercice {cohorte['annee']}.")
+           f"exercice {cohorte['annee']}"
+           + (f", {cohorte['taille']:.0f} bilans." if cohorte["taille"] else "."))
+if cohorte["tranche"] == "toutes tailles":
+    st.warning("Comparaison avec toutes les tailles d'entreprise du secteur, faute de groupe de même taille.")
 if cohorte["annee"] != annee:
     st.warning(f"Les données sectorielles datent de {cohorte['annee']}, les comptes de {annee}.")
 
