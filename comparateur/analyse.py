@@ -1,9 +1,12 @@
 """Calculs purs : aucun accès réseau, tout est testable."""
 import csv
 import io
+import json
 import math
 import re
 from datetime import date
+from functools import cache
+from pathlib import Path
 
 from .ratios import RATIOS
 
@@ -27,7 +30,9 @@ def nettoyer_siren(texte):
 def lire_recherche(texte):
     """Distingue un numéro d'un nom : renvoie (siren, None) ou (None, nom)."""
     texte = " ".join(str(texte).split())
-    chiffres = texte.replace(" ", "")
+    chiffres = re.sub(r"[ .\-]", "", texte)
+    if re.fullmatch(r"(?i)FR[0-9A-Z]{2}[0-9]{9}", chiffres):  # numéro de TVA : les 9 derniers chiffres
+        chiffres = chiffres[4:]
     if re.fullmatch(r"[0-9]+", chiffres):
         return nettoyer_siren(chiffres[:9] if len(chiffres) == 14 else chiffres), None  # 14 chiffres : SIRET
     if len(texte) < 3:
@@ -44,6 +49,25 @@ def nombre(valeur):
     except ValueError:
         return None
     return x if math.isfinite(x) else None
+
+
+@cache
+def _table_naf():
+    return json.loads(Path(__file__).with_name("naf2025.json").read_text(encoding="utf-8"))["codes"]
+
+
+def ancien_naf(naf):
+    """Ramène un code NAF 2025 à l'ancien code (NAF rév. 2) des données sectorielles.
+
+    Renvoie (code, précis). Les deux nomenclatures se distinguent par la lettre finale :
+    A à F et Z pour l'ancienne, d'autres lettres pour la NAF 2025, en vigueur le 1er janvier 2027.
+    Les mêmes chiffres peuvent y désigner des activités différentes : sans correspondance connue,
+    on ne garde que la division (2 chiffres)."""
+    code = re.sub(r"[^0-9A-Z]", "", str(naf or "").upper())
+    if not re.fullmatch(r"\d{4}[A-Z]", code) or code[-1] in "ABCDEFZ":
+        return naf, True
+    ancien = _table_naf().get(code, code[:2])
+    return ancien, len(ancien) == 5
 
 
 def codes_naf(naf):
@@ -137,6 +161,10 @@ def signal(cle, bilan, quantiles, sens):
         or (cle == "capacite_de_remboursement" and (valeur < 0 or (caf is not None and caf < 0)))
     ):
         return "non interprétable"
+    if cle in SUR_CA and cle != "poids_bfr_exploitation_sur_ca_jours" and valeur is not None and valeur > 100:
+        return "non interprétable"  # l'essentiel du résultat ne vient pas du CA : holding, produits exceptionnels
+    if valeur == 0 and cle == "rotation_des_stocks_jours" and str(bilan.get("type_bilan")).upper() == "K":
+        return "à vérifier"  # le plus souvent non renseigné dans les comptes consolidés
     if valeur == 0 and cle in ZEROS_DOUTEUX:
         return "à vérifier"
     return avis(valeur, quantiles, sens)

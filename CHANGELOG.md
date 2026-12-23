@@ -1,5 +1,15 @@
 # Historique
 
+## 1.4.0 (2026-12-24)
+
+Évaluation sur 800 vrais bilans.
+
+- NAF 2025, en vigueur le 1er janvier 2027 : les nouveaux codes sont ramenés aux anciens, ceux des données sectorielles.
+- Correction : un résultat, une CAF ou un EBE supérieurs au CA (holding) ne sont plus jugés favorables.
+- Correction : une rotation des stocks à zéro est signalée « à vérifier » pour les comptes consolidés.
+- Une réponse abîmée du service public donne un message clair au lieu d'une erreur technique.
+- Recherche par numéro de TVA, et SIREN avec points ou tirets.
+
 ## 1.3.0 (2026-12-24)
 
 - Recherche par nom d'entreprise, SIREN ou SIRET.

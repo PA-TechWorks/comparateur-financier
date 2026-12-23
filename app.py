@@ -8,6 +8,7 @@ import streamlit as st
 
 from comparateur.analyse import (
     alertes,
+    ancien_naf,
     exercice_precedent,
     export_csv,
     lire_recherche,
@@ -127,7 +128,7 @@ if demo:
     fictives = {"000000018": "Boulangerie Exemple", "000000026": "Conseil Exemple"}
     siren, fiche = st.selectbox("Entreprise fictive", list(fictives), format_func=lambda s: fictives[s]), None
 else:
-    saisie = st.text_input("Nom ou SIREN de l'entreprise", placeholder="Ex. : Danone ou 552 032 534")
+    saisie = st.text_input("Nom ou SIREN de l'entreprise", placeholder="Ex. : Danone ou 552 032 534", max_chars=100)
     if not saisie:
         st.info("Saisissez un nom ou un SIREN, puis appuyez sur Entrée.")
         st.stop()
@@ -205,6 +206,10 @@ st.subheader("Position dans le secteur")
 st.caption(f"Groupe de comparaison : NAF {cohorte['code']}, CA {cohorte['tranche']}, "
            f"exercice {cohorte['annee']}"
            + (f", {cohorte['taille']:.0f} bilans." if cohorte["taille"] else "."))
+ancien, precis = ancien_naf(ent["naf"])
+if ancien != ent["naf"]:
+    st.info(f"Le code NAF 2025 {ent['naf']} est ramené à l'ancien code {ancien}, celui des données sectorielles."
+            + ("" if precis else " La correspondance est approximative : le secteur comparé est plus large."))
 if cohorte["tranche"] == "toutes tailles":
     st.warning("Comparaison avec toutes les tailles d'entreprise du secteur, faute de groupe de même taille.")
 if cohorte["annee"] != annee:

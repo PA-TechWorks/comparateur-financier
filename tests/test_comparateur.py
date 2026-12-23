@@ -1,5 +1,6 @@
 import math
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -7,6 +8,7 @@ import pytest
 from comparateur import donnees
 from comparateur.analyse import (
     alertes,
+    ancien_naf,
     autonomie_simplifiee,
     avis,
     bornes_tranche,
@@ -147,6 +149,9 @@ def test_position_masquee_si_ratio_non_interpretable(monkeypatch):
 
 def test_recherche_nom_siren_ou_siret():
     assert lire_recherche(" 552 032 534 ") == lire_recherche("552 032 534 00041") == ("552032534", None)
+    for ecriture in ("552.032.534", "552-032-534", "FR 40 552 032 534", "fr40552032534"):
+        assert lire_recherche(ecriture) == ("552032534", None)
+    assert lire_recherche("France Bois 2000") == (None, "France Bois 2000")
     assert lire_recherche("  boulangerie   dupont ") == (None, "boulangerie dupont")
     assert lire_recherche("3 Suisses") == (None, "3 Suisses")
     for mauvais in ("ab", "", "552032535", "12345"):
@@ -196,6 +201,57 @@ def test_interface_recherche_par_nom(monkeypatch):
     assert not at.exception and at.header[0].value == "UN"
     assert at.selectbox[0].options == ["UN, PARIS (552032534)", "DEUX (356000000) - fermée"]
     assert at.metric[0].delta.startswith("+10,0")
+
+
+def test_naf_2025_ramene_a_l_ancien_code():
+    assert ancien_naf("56.10C") == ("56.10C", True) and ancien_naf("") == ("", True) and ancien_naf(None)[1]
+    assert ancien_naf("56.11J") == ("5610C", True)
+    assert ancien_naf("70.10Y") == ("7010Z", True)
+    assert ancien_naf("99.99Y") == ("99", False)  # inconnu : division seulement
+    s = Secteurs(fichier_secteurs(demo=True))
+    assert s.cohorte("70.10Y", 3.2e6, 2022)["code"] == "70"
+
+
+def test_table_naf_coherente():
+    from comparateur.analyse import _table_naf
+    for nouveau, ancien in _table_naf().items():
+        assert re.fullmatch(r"\d{4}[G-Y]", nouveau)
+        assert re.fullmatch(r"|\d{2,4}|\d{4}[A-FZ]", ancien)
+
+
+def test_resultat_superieur_au_ca_non_juge():
+    b = {"chiffre_d_affaires": 100, "resultat_courant_avant_impots_sur_ca": 3496.9, "caf_sur_ca": 120,
+         "marge_ebe": -150, "poids_bfr_exploitation_sur_ca_jours": 400, "type_bilan": "K",
+         "rotation_des_stocks_jours": 0}
+    assert signal("resultat_courant_avant_impots_sur_ca", b, Q, 1) == "non interprétable"
+    assert signal("caf_sur_ca", b, Q, 1) == "non interprétable"
+    assert signal("marge_ebe", b, Q, 1) == "à surveiller"  # une forte perte reste un vrai signal
+    assert signal("poids_bfr_exploitation_sur_ca_jours", b, Q, 0) == "neutre"
+    assert signal("rotation_des_stocks_jours", b, Q, 0) == "à vérifier"
+
+
+@pytest.mark.parametrize("annuaire,ratios", [
+    ({"results": None}, {}), ({"results": [{"siren": "552032534"}]}, {"records": None}),
+    ({"results": [{"siren": "552032534"}]}, {"records": [{}, {"fields": {"date_cloture_exercice": "n/a"}}]})])
+def test_reponses_abimees_donnent_un_message(monkeypatch, annuaire, ratios):
+    monkeypatch.setattr(donnees, "_json", lambda url, p: annuaire if url == donnees.URL_ANNUAIRE else ratios)
+    with pytest.raises(DonneesIndisponibles):
+        charger_entreprise("552032534")
+
+
+def test_reponse_non_conforme(monkeypatch):
+    class Liste(Reponse):
+        def json(self):
+            return []
+    monkeypatch.setattr(donnees, "_get", lambda *a, **k: Liste(b""))
+    with pytest.raises(DonneesIndisponibles):
+        donnees._json("https://data.economie.gouv.fr", {})
+
+
+def test_exercice_illisible_ignore(tmp_path):
+    f = tmp_path / "s.csv"
+    f.write_text("classe_naf;classe_ca;exercice\n43;<2M;abc\n43;<2M;\n43;<2M;2020\n")
+    assert Secteurs(f).cohorte("43.21A", 1e6, 2023)["annee"] == 2020
 
 
 def test_alertes():

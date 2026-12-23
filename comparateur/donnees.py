@@ -3,6 +3,7 @@ import json
 import re
 import ssl
 import time
+from datetime import date
 from pathlib import Path
 
 import duckdb
@@ -10,7 +11,7 @@ import requests
 import truststore
 from requests.adapters import HTTPAdapter
 
-from .analyse import QUANTILES, bornes_tranche, codes_naf, nombre
+from .analyse import QUANTILES, ancien_naf, bornes_tranche, codes_naf, nombre
 
 RACINE = Path(__file__).resolve().parent.parent
 DEMO = RACINE / "demo"
@@ -50,9 +51,19 @@ def _json(url, params):
     try:
         r = _get(url, params=params, timeout=20)
         r.raise_for_status()
-        return r.json()
+        reponse = r.json()
+        if not isinstance(reponse, dict):
+            raise ValueError("réponse inattendue")
+        return reponse
     except (requests.RequestException, ValueError) as e:
         raise DonneesIndisponibles(f"Le service public ne répond pas ({type(e).__name__}).") from e
+
+
+def _date_valide(texte):
+    try:
+        return bool(date.fromisoformat(str(texte)[:10]))
+    except ValueError:
+        return False
 
 
 def rechercher(texte):
@@ -62,8 +73,8 @@ def rechercher(texte):
                "naf": x.get("activite_principale") or "",
                "commune": (x.get("siege") or {}).get("libelle_commune") or "",
                "fermee": x.get("etat_administratif") == "C"}
-              for x in rep.get("results", []) if x.get("siren")]
-    return fiches, rep.get("total_results", len(fiches))
+              for x in rep.get("results") or [] if x.get("siren")]
+    return fiches, rep.get("total_results") or len(fiches)
 
 
 def charger_entreprise(siren, demo=False, fiche=None):
@@ -79,8 +90,8 @@ def charger_entreprise(siren, demo=False, fiche=None):
             raise DonneesIndisponibles("Entreprise introuvable.")
         rep = _json(URL_RATIOS, {"dataset": "ratios_inpi_bce", "q": f"siren:{siren}", "rows": 50})
         e = {"nom": fiche["nom"], "naf": fiche["naf"],
-             "bilans": [x["fields"] for x in rep.get("records", [])]}
-    bilans = sorted((b for b in e["bilans"] if b.get("date_cloture_exercice")),
+             "bilans": [x.get("fields") or {} for x in rep.get("records") or []]}
+    bilans = sorted((b for b in e["bilans"] if _date_valide(b.get("date_cloture_exercice"))),
                     key=lambda b: b["date_cloture_exercice"], reverse=True)
     if not bilans:
         raise DonneesIndisponibles("Aucun compte public : ils sont absents ou confidentiels.")
@@ -158,6 +169,7 @@ class Secteurs:
 
         Sans CA connu (souvent confidentiel, et noté 0 dans la source) ou sans groupe de même
         taille, on se rabat sur le groupe « toutes tailles » du secteur, noté '*'."""
+        naf = ancien_naf(naf)[0]
         if ca is not None and ca > 0:
             trouvee = self._chercher(naf, annee, lambda t: (b := bornes_tranche(t)) is not None
                                      and b[0] <= ca < b[1])
@@ -171,6 +183,7 @@ class Secteurs:
             curseur = self.db.cursor().execute(  # un curseur par recherche : Streamlit peut en lancer plusieurs
                 f"""SELECT * FROM s
                     WHERE upper(replace({naf_sql}, '.', '')) = ?
+                      AND TRY_CAST(left({annee_sql}, 4) AS INTEGER) IS NOT NULL
                     ORDER BY abs(TRY_CAST(left({annee_sql}, 4) AS INTEGER) - ?) NULLS LAST,
                              {annee_sql} DESC""",  # noqa: S608
                 [code, annee])

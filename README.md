@@ -60,11 +60,14 @@ De l'open data public : [ratios financiers BCE/INPI](https://www.data.gouv.fr/da
 **Comment le groupe de comparaison est-il choisi ?**
 Code NAF le plus précis disponible, même tranche de chiffre d'affaires (toutes tailles si le CA est confidentiel), exercice le plus proche. Chaque groupe de la source compte au moins 50 bilans. Le groupe retenu est toujours affiché.
 
+**Que devient le code NAF avec la NAF 2025 ?**
+Toutes les entreprises changent de code au 1er janvier 2027, mais les données sectorielles utilisent l'ancienne nomenclature. L'application ramène le nouveau code à l'ancien et l'indique. Quand un nouveau code regroupe plusieurs anciennes activités, elle compare à un secteur plus large et le signale.
+
 **Que veut dire « à surveiller » ?**
 Le ratio sort de la moitié centrale du secteur, du côté généralement défavorable. Le BFR, les stocks et la vétusté ne sont pas jugés, car leur lecture dépend de l'activité.
 
 **Et « non interprétable » ?**
-Le calcul existe, mais n'a pas de sens économique : endettement avec des capitaux propres négatifs, capacité de remboursement avec une CAF négative, ratio sur un CA nul. « À vérifier » signale un zéro qui peut cacher une donnée manquante.
+Le calcul existe, mais n'a pas de sens économique : endettement avec des capitaux propres négatifs, capacité de remboursement avec une CAF négative, ratio sur un CA nul, résultat supérieur au CA (holding). « À vérifier » signale un zéro qui peut cacher une donnée manquante.
 
 **Mes recherches sont-elles envoyées quelque part ?**
 L'application tourne sur votre ordinateur. Seuls le nom ou le SIREN recherchés sont transmis aux API publiques citées ci-dessus.
