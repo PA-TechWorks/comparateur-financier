@@ -7,11 +7,14 @@ import pytest
 from comparateur import donnees
 from comparateur.analyse import (
     alertes,
+    autonomie_simplifiee,
     avis,
     bornes_tranche,
     cellule_sure,
     codes_naf,
+    exercice_precedent,
     export_csv,
+    lire_recherche,
     nettoyer_siren,
     nombre,
     position,
@@ -140,6 +143,59 @@ def test_position_masquee_si_ratio_non_interpretable(monkeypatch):
     st.cache_data.clear()
     assert not at.exception
     assert tuple(t.loc["Taux d'endettement", ["Position", "Signal"]]) == ("—", "non interprétable")
+
+
+def test_recherche_nom_siren_ou_siret():
+    assert lire_recherche(" 552 032 534 ") == lire_recherche("552 032 534 00041") == ("552032534", None)
+    assert lire_recherche("  boulangerie   dupont ") == (None, "boulangerie dupont")
+    assert lire_recherche("3 Suisses") == (None, "3 Suisses")
+    for mauvais in ("ab", "", "552032535", "12345"):
+        with pytest.raises(ValueError):
+            lire_recherche(mauvais)
+
+
+def test_exercice_precedent_de_meme_type():
+    def b(fin, genre="C"):
+        return {"date_cloture_exercice": fin, "type_bilan": genre}
+    n, k, avant, vieux = b("2024-12-31"), b("2023-12-31", "K"), b("2023-12-31"), b("2021-12-31")
+    assert exercice_precedent([n, k, avant, vieux], n) is avant
+    assert exercice_precedent([n, k, vieux], n) is None
+
+
+def test_autonomie_habituelle_des_comptes_simplifies():
+    # 142 = 50, 180 = 120, 156 + 169 = 20 : la source donne 16,667 et 40
+    b = {"type_bilan": "S", "autonomie_financiere": 16.667, "taux_d_endettement": 40.0, "chiffre_d_affaires": 1}
+    assert autonomie_simplifiee(b) == pytest.approx(100 * 50 / 120, abs=0.01)
+    assert "environ 42 %" in " ".join(alertes(b))
+    assert autonomie_simplifiee({**b, "taux_d_endettement": -40}) < 0
+    assert autonomie_simplifiee({**b, "type_bilan": "C"}) is None
+    assert autonomie_simplifiee({**b, "autonomie_financiere": 0.1, "taux_d_endettement": 0.2}) is None
+
+
+def test_interface_recherche_par_nom(monkeypatch):
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+    st.cache_data.clear()
+    def faux(url, params):
+        if url == donnees.URL_ANNUAIRE:
+            return {"total_results": 45, "results": [
+                {"siren": "552032534", "nom_complet": "UN", "activite_principale": "10.71C",
+                 "siege": {"libelle_commune": "PARIS"}, "etat_administratif": "A"},
+                {"siren": "356000000", "nom_complet": "DEUX", "activite_principale": None, "siege": None,
+                 "etat_administratif": "C"}]}
+        return {"records": [{"fields": {"date_cloture_exercice": f"{an}-12-31", "type_bilan": "C",
+                                        "chiffre_d_affaires": ca, "resultat_net": 5, "marge_ebe": 9}}
+                            for an, ca in ((2022, 100_000), (2023, 110_000))]}
+    monkeypatch.setattr(donnees, "_json", faux)
+    monkeypatch.setattr(donnees, "fichier_secteurs", lambda demo=False: donnees.DEMO / "secteurs.csv")
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    at.toggle[0].set_value(False).run()
+    at.text_input[0].input("un nom").run()
+    st.cache_data.clear()
+    st.cache_resource.clear()
+    assert not at.exception and at.header[0].value == "UN"
+    assert at.selectbox[0].options == ["UN, PARIS (552032534)", "DEUX (356000000) - fermée"]
+    assert at.metric[0].delta.startswith("+10,0")
 
 
 def test_alertes():

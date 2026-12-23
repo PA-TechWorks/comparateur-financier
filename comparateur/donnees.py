@@ -55,7 +55,18 @@ def _json(url, params):
         raise DonneesIndisponibles(f"Le service public ne répond pas ({type(e).__name__}).") from e
 
 
-def charger_entreprise(siren, demo=False):
+def rechercher(texte):
+    """Entreprises correspondant à un nom ou à un SIREN : (liste de fiches, nombre total)."""
+    rep = _json(URL_ANNUAIRE, {"q": texte, "per_page": 20})
+    fiches = [{"siren": x["siren"], "nom": x.get("nom_complet") or x["siren"],
+               "naf": x.get("activite_principale") or "",
+               "commune": (x.get("siege") or {}).get("libelle_commune") or "",
+               "fermee": x.get("etat_administratif") == "C"}
+              for x in rep.get("results", []) if x.get("siren")]
+    return fiches, rep.get("total_results", len(fiches))
+
+
+def charger_entreprise(siren, demo=False, fiche=None):
     """Renvoie {'nom', 'naf', 'bilans'} ; bilans triés du plus récent au plus ancien."""
     if demo:
         entreprises = json.loads((DEMO / "entreprises.json").read_text(encoding="utf-8"))
@@ -63,12 +74,11 @@ def charger_entreprise(siren, demo=False):
             raise DonneesIndisponibles("Ce SIREN n'existe pas dans la démo.")
         e = entreprises[siren]
     else:
-        trouves = _json(URL_ANNUAIRE, {"q": siren}).get("results", [])
-        fiche = next((x for x in trouves if x.get("siren") == siren), None)
+        fiche = fiche or next((x for x in rechercher(siren)[0] if x["siren"] == siren), None)
         if fiche is None:
             raise DonneesIndisponibles("Entreprise introuvable.")
         rep = _json(URL_RATIOS, {"dataset": "ratios_inpi_bce", "q": f"siren:{siren}", "rows": 50})
-        e = {"nom": fiche.get("nom_complet") or siren, "naf": fiche.get("activite_principale") or "",
+        e = {"nom": fiche["nom"], "naf": fiche["naf"],
              "bilans": [x["fields"] for x in rep.get("records", [])]}
     bilans = sorted((b for b in e["bilans"] if b.get("date_cloture_exercice")),
                     key=lambda b: b["date_cloture_exercice"], reverse=True)

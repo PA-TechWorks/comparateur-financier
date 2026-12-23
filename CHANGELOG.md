@@ -1,5 +1,12 @@
 # Historique
 
+## 1.3.0 (2026-12-24)
+
+- Recherche par nom d'entreprise, SIREN ou SIRET.
+- Variation sur un an du CA, de l'EBE et du résultat net.
+- Signaux en couleur dans le tableau.
+- Autonomie financière habituelle recalculée pour les comptes simplifiés.
+
 ## 1.2.1 (2026-12-23)
 
 - Correction : la position dans le secteur n'est plus affichée pour un ratio non interprétable ou à vérifier.

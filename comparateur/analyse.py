@@ -3,6 +3,7 @@ import csv
 import io
 import math
 import re
+from datetime import date
 
 from .ratios import RATIOS
 
@@ -21,6 +22,17 @@ def nettoyer_siren(texte):
     if total % 10:
         raise ValueError("Ce SIREN est invalide (clé de contrôle incorrecte).")
     return siren
+
+
+def lire_recherche(texte):
+    """Distingue un numéro d'un nom : renvoie (siren, None) ou (None, nom)."""
+    texte = " ".join(str(texte).split())
+    chiffres = texte.replace(" ", "")
+    if re.fullmatch(r"[0-9]+", chiffres):
+        return nettoyer_siren(chiffres[:9] if len(chiffres) == 14 else chiffres), None  # 14 chiffres : SIRET
+    if len(texte) < 3:
+        raise ValueError("Saisissez au moins 3 caractères, ou un SIREN à 9 chiffres.")
+    return None, texte
 
 
 def nombre(valeur):
@@ -81,6 +93,27 @@ ZEROS_DOUTEUX = ("ratio_de_liquidite", "credit_clients_jours", "taux_d_endetteme
                  "capacite_de_remboursement")
 
 
+def exercice_precedent(bilans, bilan):
+    """Bilan de même type clos environ un an plus tôt, sinon None."""
+    fin = date.fromisoformat(bilan["date_cloture_exercice"][:10])
+    for b in bilans:
+        ecart = (fin - date.fromisoformat(b["date_cloture_exercice"][:10])).days
+        if b.get("type_bilan") == bilan.get("type_bilan") and 350 <= ecart <= 380:
+            return b
+    return None
+
+
+def autonomie_simplifiee(bilan):
+    """Autonomie habituelle (142 / 180) d'un bilan simplifié, en %.
+
+    La source donne (156 + 169) / 180 et (156 + 169) / 142 : leur rapport vaut 142 / 180.
+    Avec une dette trop faible, les arrondis rendraient le résultat faux : on renvoie None."""
+    dettes_total, dettes_cp = nombre(bilan.get("autonomie_financiere")), nombre(bilan.get("taux_d_endettement"))
+    if not est_simplifie(bilan) or not dettes_total or not dettes_cp or min(dettes_total, abs(dettes_cp)) < 0.5:
+        return None
+    return 100 * dettes_total / dettes_cp
+
+
 def est_simplifie(bilan):
     return str(bilan.get("type_bilan")).upper() == "S"
 
@@ -133,7 +166,9 @@ def alertes(bilan):
         messages.append("CAF négative : la capacité de remboursement n'a pas de sens.")
     if est_simplifie(bilan) and v.get("autonomie_financiere") is not None:
         messages.append("Comptes simplifiés : la source calcule l'autonomie financière avec les dettes, "
-                        "et non les capitaux propres. Ce ratio n'est donc pas jugé.")
+                        "et non les capitaux propres. Ce ratio n'est donc pas jugé."
+                        + (f" L'autonomie habituelle serait d'environ {vraie:.0f} %."
+                           if (vraie := autonomie_simplifiee(bilan)) is not None else ""))
     ca, rn = v.get("chiffre_d_affaires"), v.get("resultat_net")
     if ca and rn and ca > 0 and rn > ca:
         messages.append("Résultat net supérieur au CA : profil de holding probable, "

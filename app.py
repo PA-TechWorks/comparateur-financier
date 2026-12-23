@@ -8,19 +8,33 @@ import streamlit as st
 
 from comparateur.analyse import (
     alertes,
+    exercice_precedent,
     export_csv,
-    nettoyer_siren,
+    lire_recherche,
     nombre,
     position,
     signal,
     synthese,
     texte_brut,
 )
-from comparateur.donnees import DonneesIndisponibles, Secteurs, charger_entreprise, fichier_secteurs, quantiles
+from comparateur.donnees import (
+    DonneesIndisponibles,
+    Secteurs,
+    charger_entreprise,
+    fichier_secteurs,
+    quantiles,
+    rechercher,
+)
 from comparateur.ratios import RATIOS
 
 st.set_page_config(page_title="Comparateur financier", layout="wide")
 TYPES = {"C": "comptes complets", "S": "comptes simplifiés", "K": "comptes consolidés"}
+
+
+COULEURS = {"favorable": "background-color: #e3f1e6; color: #1d5c2e",
+            "à surveiller": "background-color: #fdecd8; color: #8a3b0b",
+            "à vérifier": "background-color: #eef0f3; color: #4a5560",
+            "non interprétable": "background-color: #eef0f3; color: #4a5560"}
 
 
 def fr(x, unite="", dec=1):
@@ -43,8 +57,13 @@ def euros(x):
 
 
 @st.cache_data(ttl=3600, show_spinner="Recherche des comptes…")
-def entreprise(siren, demo):
-    return charger_entreprise(siren, demo)
+def entreprise(siren, demo, fiche=None):
+    return charger_entreprise(siren, demo) if demo else charger_entreprise(siren, fiche=fiche)
+
+
+@st.cache_data(ttl=3600, show_spinner="Recherche de l'entreprise…")
+def recherche(texte):
+    return rechercher(texte)
 
 
 @st.cache_resource(show_spinner="Chargement des données sectorielles…")
@@ -58,6 +77,27 @@ def secteurs_importes(contenu):
         chemin = Path(d) / "secteurs.csv"
         chemin.write_bytes(contenu)
         return Secteurs(chemin)
+
+
+def titre(fiche):
+    lieu = f", {fiche['commune']}" if fiche["commune"] else ""
+    return f"{fiche['nom']}{lieu} ({fiche['siren']})" + (" - fermée" if fiche["fermee"] else "")
+
+
+def ecart(actuel, avant, relatif=False):
+    """Variation sur un an, prête à afficher ; None si elle n'est pas calculable."""
+    if actuel is None or avant is None or (relatif and avant <= 0):
+        return None
+    texte = fr(100 * (actuel - avant) / avant, "%") if relatif else euros(actuel - avant)
+    return ("" if texte.startswith("-") else "+") + texte + " sur un an"
+
+
+def montants(bilan):
+    """CA, EBE et résultat net. Un compte de résultat confidentiel est noté 0 dans la source."""
+    ca, ebe, rn = (nombre(bilan.get(k)) for k in ("chiffre_d_affaires", "ebe", "resultat_net"))
+    if not ca and str(bilan.get("confidentiality") or "Public").lower() != "public":
+        return None, None, rn
+    return ca, ebe, rn
 
 
 def evolution(bilans, type_bilan):
@@ -85,17 +125,34 @@ demo = st.toggle("Mode démo (données fictives, sans internet)", value=True,
                  help="Désactivez pour chercher une vraie entreprise.")
 if demo:
     fictives = {"000000018": "Boulangerie Exemple", "000000026": "Conseil Exemple"}
-    saisie = st.selectbox("Entreprise fictive", list(fictives), format_func=lambda s: fictives[s])
+    siren, fiche = st.selectbox("Entreprise fictive", list(fictives), format_func=lambda s: fictives[s]), None
 else:
-    saisie = st.text_input("SIREN de l'entreprise", placeholder="Ex. : 552 032 534")
+    saisie = st.text_input("Nom ou SIREN de l'entreprise", placeholder="Ex. : Danone ou 552 032 534")
     if not saisie:
-        st.info("Saisissez un numéro SIREN à 9 chiffres, puis appuyez sur Entrée.")
+        st.info("Saisissez un nom ou un SIREN, puis appuyez sur Entrée.")
         st.stop()
+    try:
+        siren, nom = lire_recherche(saisie)
+        fiches, total = recherche(siren or nom)
+    except (ValueError, DonneesIndisponibles) as e:
+        st.error(str(e))
+        st.stop()
+    if siren:
+        fiches = [f for f in fiches if f["siren"] == siren]
+    if not fiches:
+        st.error("Entreprise introuvable. Vérifiez l'orthographe ou essayez avec le SIREN.")
+        st.stop()
+    fiche = fiches[0]
+    if nom:
+        fiche = st.selectbox("Entreprise", fiches, format_func=titre)
+        if total > len(fiches):
+            st.caption(f"{len(fiches)} résultats affichés sur {fr(total, dec=0)}. "
+                       "Ajoutez la ville ou utilisez le SIREN pour préciser.")
+    siren = fiche["siren"]
 
 try:
-    siren = nettoyer_siren(saisie)
-    ent = entreprise(siren, demo)
-except (ValueError, DonneesIndisponibles) as e:
+    ent = entreprise(siren, demo, fiche)
+except DonneesIndisponibles as e:
     st.error(str(e))
     st.stop()
 
@@ -108,11 +165,11 @@ ca = nombre(bilan.get("chiffre_d_affaires"))
 
 st.header(texte_brut(ent["nom"]))
 a, b, c = st.columns(3)
-# Un compte de résultat confidentiel est noté 0 dans la source.
-masque = not ca and str(bilan.get("confidentiality") or "Public").lower() != "public"
-a.metric("Chiffre d'affaires", euros(None if masque else ca))
-b.metric("EBE", euros(None if masque else nombre(bilan.get("ebe"))))
-c.metric("Résultat net", euros(nombre(bilan.get("resultat_net"))))
+precedent = exercice_precedent(bilans, bilan)
+avant = montants(precedent) if precedent else (None, None, None)
+for colonne, titre, valeur, passe in zip((a, b, c), ("Chiffre d'affaires", "EBE", "Résultat net"),
+                                         montants(bilan), avant, strict=True):
+    colonne.metric(titre, euros(valeur), ecart(valeur, passe, relatif=colonne is a))
 for m in alertes(bilan):
     st.warning(m)
 
@@ -177,7 +234,9 @@ with d:
     st.markdown("**Points favorables**")
     st.markdown("\n".join(f"- {t}" for t in favorables) or "Aucun écart favorable marqué.")
 
-st.dataframe(pd.DataFrame(lignes).drop(columns=["_v", "_q", "_u"]), hide_index=True, width="stretch")
+tableau = pd.DataFrame(lignes).drop(columns=["_v", "_q", "_u"])
+st.dataframe(tableau.style.map(lambda s: COULEURS.get(s, ""), subset=["Signal"]), hide_index=True, width="stretch",
+             height=35 * (len(tableau) + 1) + 3)  # toutes les lignes, sans défilement
 
 st.download_button("Exporter pour Excel (CSV)", export_csv(
     {"Entreprise": ent["nom"], "SIREN": siren, "Exercice": bilan["date_cloture_exercice"],

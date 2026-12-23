@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/PA-TechWorks/comparateur-financier/actions/workflows/tests.yml/badge.svg)](https://github.com/PA-TechWorks/comparateur-financier/actions/workflows/tests.yml)
 
-Outil gratuit et open source d'**analyse financière** pour les entreprises françaises. À partir d'un **SIREN**, il compare les **ratios financiers** issus des comptes annuels publics à ceux du même **secteur d'activité (code NAF)** et de la même taille, puis signale les écarts à examiner.
+Outil gratuit et open source d'**analyse financière** pour les entreprises françaises. À partir d'un **nom** ou d'un **SIREN**, il compare les **ratios financiers** issus des comptes annuels publics à ceux du même **secteur d'activité (code NAF)** et de la même taille, puis signale les écarts à examiner.
 
 ![Comparaison des ratios d'une boulangerie fictive avec son secteur](docs/capture.png)
 
@@ -23,7 +23,7 @@ Outil gratuit et open source d'**analyse financière** pour les entreprises fran
    - Windows : `lancer-windows.bat`
    - Mac : `lancer-mac-linux.command` (si le système le bloque : clic droit, puis Ouvrir)
 
-L'application s'ouvre dans le navigateur, en mode démo. Désactivez ce mode pour saisir un vrai SIREN.
+L'application s'ouvre dans le navigateur, en mode démo. Désactivez ce mode pour chercher une vraie entreprise, par son nom ou son SIREN.
 
 <details>
 <summary>En ligne de commande</summary>
@@ -36,6 +36,7 @@ streamlit run app.py
 
 ## Ce que vous obtenez
 
+- Le CA, l'EBE et le résultat net, avec leur **variation sur un an**.
 - Les **points à surveiller** et les **points favorables**, en phrases.
 - La position de chaque ratio dans le secteur : médiane, quartiles, 10ᵉ et 90ᵉ percentiles.
 - L'**évolution sur plusieurs exercices**, quand les comptes sont disponibles.
@@ -66,10 +67,10 @@ Le ratio sort de la moitié centrale du secteur, du côté généralement défav
 Le calcul existe, mais n'a pas de sens économique : endettement avec des capitaux propres négatifs, capacité de remboursement avec une CAF négative, ratio sur un CA nul. « À vérifier » signale un zéro qui peut cacher une donnée manquante.
 
 **Mes recherches sont-elles envoyées quelque part ?**
-L'application tourne sur votre ordinateur. Seul le SIREN saisi est transmis aux API publiques citées ci-dessus.
+L'application tourne sur votre ordinateur. Seuls le nom ou le SIREN recherchés sont transmis aux API publiques citées ci-dessus.
 
 **D'où viennent les formules ?**
-De la [documentation officielle du jeu de données](https://data.economie.gouv.fr/explore/dataset/ratios_inpi_bce/information/), qui les donne case par case de la liasse fiscale. Deux pièges : la « vétusté » y mesure la part *non* amortie des immobilisations, et l'« autonomie financière » des comptes simplifiés y est calculée avec les dettes. L'application ne juge donc pas ce second ratio.
+De la [documentation officielle du jeu de données](https://data.economie.gouv.fr/explore/dataset/ratios_inpi_bce/information/), qui les donne case par case de la liasse fiscale. Deux pièges : la « vétusté » y mesure la part *non* amortie des immobilisations, et l'« autonomie financière » des comptes simplifiés y est calculée avec les dettes. L'application ne juge donc pas ce second ratio, et indique l'autonomie habituelle quand elle peut la recalculer.
 
 **Une entreprise est introuvable, pourquoi ?**
 Ses comptes ne sont pas déposés, ou ils sont confidentiels.
