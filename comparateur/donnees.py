@@ -1,0 +1,138 @@
+"""Accès aux données publiques et au mode démo."""
+import json
+import re
+import time
+from pathlib import Path
+
+import duckdb
+import requests
+
+from .analyse import QUANTILES, bornes_tranche, codes_naf, nombre
+
+RACINE = Path(__file__).resolve().parent.parent
+DEMO = RACINE / "demo"
+CACHE = RACINE / "data" / "secteurs.csv"
+
+AGE_MAX = 180 * 24 * 3600  # le fichier sectoriel est rafraîchi tous les six mois
+
+URL_RATIOS = "https://data.economie.gouv.fr/api/records/1.0/search/"
+URL_SECTEURS = ("https://data.economie.gouv.fr/api/explore/v2.1/catalog/datasets/"
+                "ratios_inpi_bce_sectors/exports/csv?delimiter=%3B")
+URL_ANNUAIRE = "https://recherche-entreprises.api.gouv.fr/search"
+
+
+class DonneesIndisponibles(Exception):
+    """Message destiné à l'utilisateur."""
+
+
+def _json(url, params):
+    try:
+        r = requests.get(url, params=params, timeout=20)
+        r.raise_for_status()
+        return r.json()
+    except (requests.RequestException, ValueError) as e:
+        raise DonneesIndisponibles(f"Le service public ne répond pas ({type(e).__name__}).") from e
+
+
+def charger_entreprise(siren, demo=False):
+    """Renvoie {'nom', 'naf', 'bilans'} ; bilans triés du plus récent au plus ancien."""
+    if demo:
+        entreprises = json.loads((DEMO / "entreprises.json").read_text(encoding="utf-8"))
+        if siren not in entreprises:
+            raise DonneesIndisponibles("Ce SIREN n'existe pas dans la démo.")
+        e = entreprises[siren]
+    else:
+        trouves = _json(URL_ANNUAIRE, {"q": siren}).get("results", [])
+        fiche = next((x for x in trouves if x.get("siren") == siren), None)
+        if fiche is None:
+            raise DonneesIndisponibles("Entreprise introuvable.")
+        rep = _json(URL_RATIOS, {"dataset": "ratios_inpi_bce", "q": f"siren:{siren}", "rows": 50})
+        e = {"nom": fiche.get("nom_complet", siren), "naf": fiche.get("activite_principale") or "",
+             "bilans": [x["fields"] for x in rep.get("records", [])]}
+    bilans = sorted((b for b in e["bilans"] if b.get("date_cloture_exercice")),
+                    key=lambda b: b["date_cloture_exercice"], reverse=True)
+    if not bilans:
+        raise DonneesIndisponibles("Aucun compte public : ils sont absents ou confidentiels.")
+    return {**e, "bilans": bilans}
+
+
+def fichier_secteurs(demo=False):
+    """Chemin du CSV sectoriel ; environ 12 Mo, gardé en cache.
+
+    Si le rafraîchissement échoue, l'ancienne copie continue de servir."""
+    if demo:
+        return DEMO / "secteurs.csv"
+    if not CACHE.exists() or time.time() - CACHE.stat().st_mtime > AGE_MAX:
+        CACHE.parent.mkdir(exist_ok=True)
+        partiel = CACHE.with_suffix(".part")
+        try:
+            with requests.get(URL_SECTEURS, timeout=60, stream=True) as r:
+                r.raise_for_status()
+                with partiel.open("wb") as f:
+                    for bloc in r.iter_content(1 << 16):
+                        f.write(bloc)
+            Secteurs(partiel)  # un fichier illisible ne remplace jamais le cache
+            partiel.replace(CACHE)
+        except (requests.RequestException, OSError, DonneesIndisponibles) as e:
+            partiel.unlink(missing_ok=True)
+            if not CACHE.exists():
+                raise DonneesIndisponibles("Données sectorielles indisponibles pour le moment.") from e
+    return CACHE
+
+
+class Secteurs:
+    """Interroge en SQL les percentiles par secteur, tranche de CA et exercice."""
+
+    def __init__(self, chemin):
+        self.db = duckdb.connect()
+        try:
+            self.db.execute("CREATE TABLE s AS SELECT * FROM read_csv(?, all_varchar=true, header=true)",
+                            [str(chemin)])
+        except duckdb.Error as e:
+            raise DonneesIndisponibles("Le fichier sectoriel est illisible.") from e
+        self.colonnes = [c[0] for c in self.db.execute("DESCRIBE s").fetchall()]
+        # Les colonnes d'identification sont reconnues par leur contenu :
+        # leur nom exact n'est pas documenté sur la fiche du jeu de données.
+        ids = [c for c in self.colonnes if not re.search(r"_q\d+$", c)]
+        self.col_annee = next((c for c in ids if "exercice" in c.lower()), None)
+        self.col_tranche = self._trouver(ids, lambda v: bornes_tranche(v) is not None
+                                         and bool(re.search(r"[<>≤≥\-]", v)), 0.3)
+        self.col_naf = self._trouver([c for c in ids if c not in (self.col_annee, self.col_tranche)],
+                                     lambda v: bool(codes_naf(v)), 0.8, prefere="naf")
+        if not (self.col_annee and self.col_naf):
+            raise DonneesIndisponibles("Format du fichier sectoriel non reconnu. Colonnes : "
+                                       + ", ".join(ids))
+
+    def _trouver(self, colonnes, test, seuil, prefere=None):
+        if prefere:
+            colonnes = sorted(colonnes, key=lambda c: prefere not in c.lower())
+        for c in colonnes:
+            vals = [x[0] for x in self.db.execute(
+                f'SELECT DISTINCT "{c}" FROM s WHERE "{c}" IS NOT NULL LIMIT 500').fetchall()]
+            if vals and sum(map(test, vals)) / len(vals) >= seuil:
+                return c
+        return None
+
+    def cohorte(self, naf, ca, annee):
+        """Cherche la cohorte la plus proche : NAF précis d'abord, puis exercice le plus proche."""
+        for code in codes_naf(naf):
+            curseur = self.db.execute(
+                f"""SELECT * FROM s
+                    WHERE upper(replace("{self.col_naf}", '.', '')) = ?
+                    ORDER BY abs(TRY_CAST(left("{self.col_annee}", 4) AS INTEGER) - ?) NULLS LAST,
+                             "{self.col_annee}" DESC""", [code, annee])
+            noms = [d[0] for d in curseur.description]  # casse d'origine, utile pour les colonnes d'identification
+            for ligne in (dict(zip(noms, x)) for x in curseur.fetchall()):
+                bornes = bornes_tranche(ligne[self.col_tranche]) if self.col_tranche else None
+                if self.col_tranche and (bornes is None or ca is None
+                                         or not bornes[0] <= ca < bornes[1]):
+                    continue
+                return {"code": code, "annee": int(ligne[self.col_annee][:4]),
+                        "tranche": ligne[self.col_tranche] if self.col_tranche else "toutes tailles",
+                        "ligne": ligne}
+        return None
+
+
+def quantiles(cohorte, ratio):
+    ligne = {k.lower(): v for k, v in cohorte["ligne"].items()}
+    return tuple(nombre(ligne.get(f"{ratio}_q{q}")) for q in QUANTILES)

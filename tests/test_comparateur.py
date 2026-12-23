@@ -1,0 +1,164 @@
+import math
+import os
+from pathlib import Path
+
+import pytest
+
+from comparateur import donnees
+from comparateur.analyse import (alertes, avis, bornes_tranche, cellule_sure, codes_naf, export_csv,
+                                  nettoyer_siren, nombre, position, synthese)
+from comparateur.donnees import DonneesIndisponibles, Secteurs, charger_entreprise, fichier_secteurs, quantiles
+
+Q = (0, 10, 20, 30, 40)
+
+
+def test_siren():
+    assert nettoyer_siren("552 032 534") == "552032534"
+    for mauvais in ("123", "55203253A", "552032535", ""):
+        with pytest.raises(ValueError):
+            nettoyer_siren(mauvais)
+
+
+def test_nombre():
+    assert nombre("1,5") == 1.5 and nombre(0) == 0
+    assert nombre(None) is None and nombre("") is None and nombre("nan") is None
+
+
+def test_naf():
+    assert codes_naf("43.21A") == ["4321A", "4321", "432", "43"]
+    assert codes_naf("") == []
+
+
+@pytest.mark.parametrize("texte,attendu", [
+    ("2M-10M", (2e6, 1e7)), ("<2M", (-math.inf, 2e6)), (">50M", (5e7, math.inf)),
+    ("500K-2M", (5e5, 2e6)), ("toutes", None)])
+def test_tranches(texte, attendu):
+    assert bornes_tranche(texte) == attendu
+
+
+def test_position_aux_bornes():
+    assert position(-1, Q) == "10 % les plus bas"
+    assert position(10, Q) == position(30, Q) == "Dans la moyenne du secteur"
+    assert position(40, Q) == "Haut" and position(41, Q) == "10 % les plus hauts"
+    assert position(None, Q) is None
+
+
+def test_avis_selon_le_sens():
+    assert avis(35, Q, 1) == "favorable" and avis(35, Q, -1) == "à surveiller"
+    assert avis(5, Q, 1) == "à surveiller" and avis(5, Q, -1) == "favorable"
+    assert avis(35, Q, 0) == avis(20, Q, 1) == "neutre"
+
+
+def test_alertes():
+    texte = " ".join(alertes({"chiffre_d_affaires": 100, "resultat_net": 500, "autonomie_financiere": -4,
+                              "caf_sur_ca": -1, "ratio_de_liquidite": 0, "type_bilan": "K",
+                              "confidentiality": "Confidentiel"}))
+    for mot in ("holding", "trompeur", "remboursement", "manquante", "consolidés", "confidentielle"):
+        assert mot in texte
+    assert alertes({"chiffre_d_affaires": 100, "resultat_net": 5}) == []
+
+
+def test_demo_de_bout_en_bout():
+    s = Secteurs(fichier_secteurs(demo=True))
+    assert (s.col_naf, s.col_tranche, s.col_annee) == ("code_naf", "tranche_ca", "exercice")
+    e = charger_entreprise("000000018", demo=True)
+    b = e["bilans"][0]
+    assert b["date_cloture_exercice"] == "2023-12-31"
+    c = s.cohorte(e["naf"], b["chiffre_d_affaires"], 2023)
+    assert (c["code"], c["annee"], c["tranche"]) == ("1071C", 2022, "<2M")
+    assert quantiles(c, "marge_ebe") == (-2, 4, 10, 16, 23)
+
+
+def test_repli_naf_et_absence():
+    s = Secteurs(fichier_secteurs(demo=True))
+    assert s.cohorte("70.22Z", 3.2e6, 2021)["code"] == "70"
+    assert s.cohorte("70.22Z", 9e9, 2022) is None
+    assert s.cohorte("01.11Z", 1e6, 2022) is None
+
+
+def test_colonnes_reconnues_sous_d_autres_noms(tmp_path):
+    f = tmp_path / "s.csv"
+    f.write_text("Marge_ebe_q50,taille,ape,exercice\n5,2M-10M,43.21A,2022\n6,<2M,43.21A,2022\n")
+    s = Secteurs(f)
+    assert (s.col_naf, s.col_tranche) == ("ape", "taille")
+    assert s.cohorte("43.21A", 3e6, 2022)["ligne"]["Marge_ebe_q50"] == "5"
+    assert quantiles(s.cohorte("43.21A", 3e6, 2022), "marge_ebe")[2] == 5
+
+
+def test_mode_reel_avec_reponses_simulees(monkeypatch):
+    def faux(url, params):
+        if url == donnees.URL_ANNUAIRE:
+            return {"results": [{"siren": "552032534", "nom_complet": "X", "activite_principale": "70.10Z"}]}
+        return {"records": [{"fields": {"date_cloture_exercice": d}} for d in ("2019-12-31", "2021-12-31")]}
+    monkeypatch.setattr(donnees, "_json", faux)
+    e = charger_entreprise("552032534")
+    assert e["bilans"][0]["date_cloture_exercice"] == "2021-12-31"
+    monkeypatch.setattr(donnees, "_json", lambda u, p: {"results": []})
+    with pytest.raises(DonneesIndisponibles):
+        charger_entreprise("552032534")
+
+
+def test_synthese():
+    x = {"Ratio": "Liquidité", "Entreprise": "71", "Médiane du secteur": "130", "Signal": "à surveiller"}
+    assert synthese([x, {**x, "Signal": "neutre"}]) == (["Liquidité : 71, contre 130 en médiane."], [])
+
+
+def test_export_excel():
+    assert cellule_sure("=1+1") == "'=1+1" and cellule_sure("-9,0 j") == "-9,0 j"
+    brut = export_csv({"Entreprise": "=HYPERLINK(1)"}, [{"Ratio": "Marge", "Entreprise": "6,0 %"}])
+    assert brut.startswith(b"\xef\xbb\xbf")
+    assert "'=HYPERLINK(1)" in brut.decode("utf-8-sig") and "Marge;6,0 %" in brut.decode("utf-8-sig")
+
+
+class Reponse:
+    def __init__(self, contenu):
+        self.contenu = contenu
+    def __enter__(self):
+        return self
+    def __exit__(self, *a):
+        pass
+    def raise_for_status(self):
+        pass
+    def iter_content(self, n):
+        yield self.contenu
+
+
+def test_cache_sectoriel_resiste_aux_pannes(tmp_path, monkeypatch):
+    cache = tmp_path / "data" / "secteurs.csv"
+    monkeypatch.setattr(donnees, "CACHE", cache)
+    bon = (donnees.DEMO / "secteurs.csv").read_bytes()
+    monkeypatch.setattr(donnees.requests, "get", lambda *a, **k: Reponse(b"<html>panne</html>"))
+    with pytest.raises(DonneesIndisponibles):
+        fichier_secteurs()
+    assert not cache.exists()
+    monkeypatch.setattr(donnees.requests, "get", lambda *a, **k: Reponse(bon))
+    assert fichier_secteurs().read_bytes() == bon
+    os.utime(cache, (0, 0))  # cache périmé, puis panne : l'ancienne copie sert encore
+    monkeypatch.setattr(donnees.requests, "get", lambda *a, **k: Reponse(b"<html>panne</html>"))
+    assert fichier_secteurs().read_bytes() == bon
+
+
+APP = str(Path(__file__).parent.parent / "app.py")
+
+
+def test_interface_demo():
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    assert not at.exception and at.header[0].value.startswith("Boulangerie")
+    at.selectbox[0].set_value("000000026").run()
+    assert not at.exception and at.header[0].value.startswith("Conseil")
+
+
+def test_interface_si_secteurs_en_panne(monkeypatch):
+    from streamlit.testing.v1 import AppTest
+    import streamlit as st
+    st.cache_data.clear(); st.cache_resource.clear()
+    demo = charger_entreprise("000000018", demo=True)
+    def panne(demo=False):
+        raise DonneesIndisponibles("Panne.")
+    monkeypatch.setattr(donnees, "charger_entreprise", lambda s, d=False: demo)
+    monkeypatch.setattr(donnees, "fichier_secteurs", panne)
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    assert not at.exception and "restent consultables" in at.warning[0].value
+    assert "Ratios de l'entreprise" in [x.value for x in at.subheader]
+    st.cache_data.clear(); st.cache_resource.clear()

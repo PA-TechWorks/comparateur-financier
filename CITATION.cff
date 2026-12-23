@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: "Si vous utilisez cet outil, merci de citer PA-TechWorks."
+title: "Comparateur financier : ratios d'une entreprise face à son secteur"
+type: software
+authors:
+  - alias: PA-TechWorks
+    name: PA-TechWorks
+repository-code: "https://github.com/PA-TechWorks/comparateur-financier"
+license: MIT
+keywords: [comptabilité, analyse financière, ratios financiers, comparaison sectorielle, SIREN, code NAF, INPI, open data]

@@ -1,0 +1,138 @@
+"""Calculs purs : aucun accès réseau, tout est testable."""
+import csv
+import io
+import math
+import re
+
+QUANTILES = (10, 25, 50, 75, 90)
+
+
+def nettoyer_siren(texte):
+    """Renvoie les 9 chiffres du SIREN, ou lève ValueError."""
+    siren = re.sub(r"\s", "", str(texte))
+    if not re.fullmatch(r"[0-9]{9}", siren):
+        raise ValueError("Un SIREN contient exactement 9 chiffres.")
+    total = 0
+    for i, c in enumerate(reversed(siren)):  # clé de Luhn
+        n = int(c) * (2 if i % 2 else 1)
+        total += n - 9 if n > 9 else n
+    if total % 10:
+        raise ValueError("Ce SIREN est invalide (clé de contrôle incorrecte).")
+    return siren
+
+
+def nombre(valeur):
+    """Convertit en float ; renvoie None si la donnée est absente."""
+    if valeur is None:
+        return None
+    try:
+        x = float(str(valeur).replace(",", "."))
+    except ValueError:
+        return None
+    return x if math.isfinite(x) else None
+
+
+def codes_naf(naf):
+    """Du code le plus précis au plus large : 43.21A -> 4321A, 4321, 432, 43."""
+    code = re.sub(r"[^0-9A-Z]", "", str(naf).upper())
+    if not re.fullmatch(r"\d{2,4}[A-Z]?", code):
+        return []
+    chiffres = code.rstrip("ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+    suite = [code] + [chiffres[:n] for n in range(len(chiffres), 1, -1)]
+    return list(dict.fromkeys(suite))
+
+
+def bornes_tranche(libelle):
+    """Lit '2M-10M', '<2M' ou '>50M'. Renvoie (min, max) en euros, sinon None."""
+    texte = str(libelle).upper().replace(" ", "").replace("€", "")
+    unites = {"": 1, "K": 1e3, "M": 1e6, "MD": 1e9}
+    valeurs = [float(n.replace(",", ".")) * unites[u]
+               for n, u in re.findall(r"(\d+(?:[.,]\d+)?)(MD|M|K|)", texte)]
+    if len(valeurs) == 2:
+        return min(valeurs), max(valeurs)
+    if len(valeurs) == 1 and re.match(r"[<≤]", texte):
+        return -math.inf, valeurs[0]
+    if len(valeurs) == 1 and re.match(r"[>≥]", texte):
+        return valeurs[0], math.inf
+    return None
+
+
+def position(valeur, quantiles):
+    """Situe une valeur entre les percentiles connus (q10, q25, q50, q75, q90)."""
+    if valeur is None or any(q is None for q in quantiles):
+        return None
+    q10, q25, q50, q75, q90 = quantiles
+    if valeur < q10:
+        return "10 % les plus bas"
+    if valeur < q25:
+        return "Bas"
+    if valeur <= q75:
+        return "Dans la moyenne du secteur"
+    if valeur <= q90:
+        return "Haut"
+    return "10 % les plus hauts"
+
+
+def avis(valeur, quantiles, sens):
+    """Traduit la position en signal : 'favorable', 'à surveiller' ou 'neutre'."""
+    if valeur is None or any(q is None for q in quantiles):
+        return "indisponible"
+    if sens == 0 or quantiles[1] <= valeur <= quantiles[3]:
+        return "neutre"
+    haut = valeur > quantiles[3]
+    return "favorable" if haut == (sens > 0) else "à surveiller"
+
+
+def alertes(bilan):
+    """Pièges de lecture à signaler avant toute conclusion."""
+    v = {k: nombre(x) for k, x in bilan.items()}
+    messages = []
+    if str(bilan.get("confidentiality") or "Public").lower() != "public":
+        messages.append("Une partie des comptes est confidentielle : des ratios peuvent manquer.")
+    if not v.get("chiffre_d_affaires") or v["chiffre_d_affaires"] <= 0:
+        messages.append("Chiffre d'affaires absent ou nul : les ratios rapportés au CA ne sont pas fiables.")
+    if v.get("autonomie_financiere") is not None and v["autonomie_financiere"] < 0:
+        messages.append("Autonomie financière négative : le taux d'endettement devient trompeur.")
+    if v.get("caf_sur_ca") is not None and v["caf_sur_ca"] < 0:
+        messages.append("CAF négative : la capacité de remboursement n'a pas de sens.")
+    ca, rn = v.get("chiffre_d_affaires"), v.get("resultat_net")
+    if ca and rn and ca > 0 and rn > ca:
+        messages.append("Résultat net supérieur au CA : profil de holding probable, "
+                        "la comparaison sectorielle est peu pertinente.")
+    if str(bilan.get("type_bilan")).upper() == "K":
+        messages.append("Comptes consolidés : le secteur retenu est celui de la société mère, pas du groupe.")
+    zeros = [k for k in ("ratio_de_liquidite", "credit_clients_jours", "taux_d_endettement")
+             if v.get(k) == 0]
+    if zeros:
+        messages.append("Valeur 0 pour " + ", ".join(zeros)
+                        + " : dans cette source, un zéro peut cacher une donnée manquante.")
+    return messages
+
+
+def synthese(lignes):
+    """Phrases de synthèse. lignes : dicts avec Ratio, Entreprise, Médiane du secteur, Signal."""
+    def phrase(x):
+        return f"{x['Ratio']} : {x['Entreprise']}, contre {x['Médiane du secteur']} en médiane."
+    return ([phrase(x) for x in lignes if x["Signal"] == "à surveiller"],
+            [phrase(x) for x in lignes if x["Signal"] == "favorable"])
+
+
+def cellule_sure(valeur):
+    """Empêche un tableur d'interpréter un texte comme une formule."""
+    texte = str(valeur)
+    est_nombre = re.match(r"-\d", texte)
+    return "'" + texte if texte[:1] in ("=", "+", "-", "@", "\t", "\r") and not est_nombre else texte
+
+
+def export_csv(entete, lignes):
+    """CSV lisible directement par Excel en français (UTF-8 avec BOM, point-virgule)."""
+    sortie = io.StringIO()
+    w = csv.writer(sortie, delimiter=";", lineterminator="\r\n")
+    for cle, valeur in entete.items():
+        w.writerow([cellule_sure(cle), cellule_sure(valeur)])
+    w.writerow([])
+    if lignes:
+        w.writerow(lignes[0])
+        for x in lignes:
+            w.writerow([cellule_sure(v) for v in x.values()])
+    return sortie.getvalue().encode("utf-8-sig")

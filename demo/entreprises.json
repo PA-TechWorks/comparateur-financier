@@ -1,0 +1,68 @@
+{
+ "000000018": {
+  "nom": "Boulangerie Exemple (fictive)",
+  "naf": "10.71C",
+  "bilans": [
+   {
+    "marge_ebe": 6.0,
+    "resultat_courant_avant_impots_sur_ca": 2.1,
+    "caf_sur_ca": 4.2,
+    "autonomie_financiere": 12,
+    "taux_d_endettement": 260,
+    "ratio_de_liquidite": 71,
+    "capacite_de_remboursement": 6.8,
+    "poids_bfr_exploitation_sur_ca_jours": -9,
+    "credit_clients_jours": 3,
+    "rotation_des_stocks_jours": 19,
+    "date_cloture_exercice": "2023-12-31",
+    "type_bilan": "S",
+    "confidentiality": "Public",
+    "chiffre_d_affaires": 640000,
+    "ebe": 38400,
+    "resultat_net": 9000
+   },
+   {
+    "marge_ebe": 11.0,
+    "resultat_courant_avant_impots_sur_ca": 6.4,
+    "caf_sur_ca": 8.8,
+    "autonomie_financiere": 21,
+    "taux_d_endettement": 150,
+    "ratio_de_liquidite": 104,
+    "capacite_de_remboursement": 3.1,
+    "poids_bfr_exploitation_sur_ca_jours": -13,
+    "credit_clients_jours": 2,
+    "rotation_des_stocks_jours": 11,
+    "date_cloture_exercice": "2022-12-31",
+    "type_bilan": "S",
+    "confidentiality": "Public",
+    "chiffre_d_affaires": 610000,
+    "ebe": 67100,
+    "resultat_net": 31000
+   }
+  ]
+ },
+ "000000026": {
+  "nom": "Conseil Exemple (fictive)",
+  "naf": "70.22Z",
+  "bilans": [
+   {
+    "marge_ebe": 35.0,
+    "resultat_courant_avant_impots_sur_ca": 33.8,
+    "caf_sur_ca": 27.5,
+    "autonomie_financiere": 78,
+    "taux_d_endettement": 4,
+    "ratio_de_liquidite": 390,
+    "capacite_de_remboursement": 0.2,
+    "poids_bfr_exploitation_sur_ca_jours": 96,
+    "credit_clients_jours": 121,
+    "rotation_des_stocks_jours": 0,
+    "date_cloture_exercice": "2023-12-31",
+    "type_bilan": "C",
+    "confidentiality": "Public",
+    "chiffre_d_affaires": 3200000,
+    "ebe": 1120000,
+    "resultat_net": 760000
+   }
+  ]
+ }
+}

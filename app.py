@@ -1,0 +1,189 @@
+"""Interface : streamlit run app.py"""
+import tempfile
+from pathlib import Path
+
+import altair as alt
+import pandas as pd
+import streamlit as st
+
+from comparateur.analyse import (alertes, avis, export_csv, nettoyer_siren, nombre,
+                                  position, synthese)
+from comparateur.donnees import (DonneesIndisponibles, Secteurs, charger_entreprise,
+                                 fichier_secteurs, quantiles)
+from comparateur.ratios import RATIOS
+
+st.set_page_config(page_title="Comparateur financier", layout="wide")
+TYPES = {"C": "comptes complets", "S": "comptes simplifiés", "K": "comptes consolidés"}
+
+
+def fr(x, unite="", dec=1):
+    if x is None:
+        return "n.d."
+    return f"{x:,.{dec}f}".replace(",", "\u202f").replace(".", ",") + (f"\u00a0{unite}" if unite else "")
+
+
+def euros(x):
+    if x is None:
+        return "n.d."
+    for seuil, u in ((1e9, "Md€"), (1e6, "M€"), (1e3, "k€")):
+        if abs(x) >= seuil:
+            return fr(x / seuil, u)
+    return fr(x, "€", 0)
+
+
+@st.cache_data(ttl=3600, show_spinner="Recherche des comptes…")
+def entreprise(siren, demo):
+    return charger_entreprise(siren, demo)
+
+
+@st.cache_resource(show_spinner="Chargement des données sectorielles…")
+def secteurs(demo):
+    return Secteurs(fichier_secteurs(demo))
+
+
+@st.cache_resource(show_spinner="Lecture du fichier…")
+def secteurs_importes(contenu):
+    with tempfile.TemporaryDirectory() as d:
+        chemin = Path(d) / "secteurs.csv"
+        chemin.write_bytes(contenu)
+        return Secteurs(chemin)
+
+
+def evolution(bilans, type_bilan):
+    """Courbe d'un ratio sur les exercices de même type de comptes."""
+    memes = [b for b in bilans if b.get("type_bilan") == type_bilan]
+    dispo = [k for k in RATIOS if sum(nombre(b.get(k)) is not None for b in memes) >= 2]
+    if not dispo:
+        return
+    st.subheader("Évolution")
+    cle = st.selectbox("Ratio à suivre", dispo, format_func=lambda k: RATIOS[k].libelle)
+    r = RATIOS[cle]
+    df = pd.DataFrame([{"Exercice": b["date_cloture_exercice"], "Valeur": nombre(b.get(cle))} for b in memes])
+    st.altair_chart(alt.Chart(df).mark_line(point=alt.OverlayMarkDef(size=80), color="#33506e").encode(
+        x=alt.X("Exercice:O", axis=alt.Axis(labelAngle=0)),
+        y=alt.Y("Valeur:Q", title=r.libelle + (f" ({r.unite})" if r.unite else ""),
+                scale=alt.Scale(zero=False))).properties(height=230), width="stretch")
+
+
+st.title("Comparateur financier")
+st.write("Situez une entreprise française par rapport à son secteur, à partir de ses comptes publics : "
+         "marge, endettement, liquidité, BFR, délais clients.")
+
+demo = st.toggle("Mode démo (données fictives, sans internet)", value=True,
+                 help="Désactivez pour chercher une vraie entreprise.")
+if demo:
+    saisie = st.selectbox("Entreprise fictive", ["000000018", "000000026"],
+                          format_func={"000000018": "Boulangerie Exemple",
+                                       "000000026": "Conseil Exemple"}.get)
+else:
+    saisie = st.text_input("SIREN de l'entreprise", placeholder="Ex. : 552 032 534")
+    if not saisie:
+        st.info("Saisissez un numéro SIREN à 9 chiffres, puis appuyez sur Entrée.")
+        st.stop()
+
+try:
+    siren = nettoyer_siren(saisie)
+    ent = entreprise(siren, demo)
+except (ValueError, DonneesIndisponibles) as e:
+    st.error(str(e))
+    st.stop()
+
+bilans = ent["bilans"]
+i = st.selectbox("Exercice", range(len(bilans)), format_func=lambda n:
+                 f"{bilans[n]['date_cloture_exercice']}, "
+                 f"{TYPES.get(str(bilans[n].get('type_bilan')).upper(), 'type inconnu')}")
+bilan = bilans[i]
+ca = nombre(bilan.get("chiffre_d_affaires"))
+
+st.header(ent["nom"])
+a, b, c = st.columns(3)
+a.metric("Chiffre d'affaires", euros(ca))
+b.metric("EBE", euros(nombre(bilan.get("ebe"))))
+c.metric("Résultat net", euros(nombre(bilan.get("resultat_net"))))
+for m in alertes(bilan):
+    st.warning(m)
+
+annee = int(bilan["date_cloture_exercice"][:4])
+importe = None
+try:
+    base_sect = secteurs(demo)
+except DonneesIndisponibles as e:
+    st.warning(f"{e} Les comptes restent consultables ci-dessous.")
+    importe = st.file_uploader("Importer le fichier sectoriel (CSV)", type="csv")
+    st.caption("À télécharger sur [data.gouv.fr](https://www.data.gouv.fr/datasets/"
+               "indicateurs-sectoriels-financiers-bce-inpi).")
+    base_sect = None
+    if importe:
+        try:
+            base_sect = secteurs_importes(importe.getvalue())
+        except DonneesIndisponibles as e2:
+            st.error(str(e2))
+
+cohorte = base_sect.cohorte(ent["naf"], ca, annee) if base_sect else None
+if cohorte is None:
+    if base_sect:
+        st.info(f"Aucun groupe comparable pour le code NAF {ent['naf'] or 'inconnu'} et cette taille.")
+    seuls = [{"Ratio": r.libelle, "Entreprise": fr(nombre(bilan.get(k)), r.unite), "Lecture": r.lecture}
+             for k, r in RATIOS.items() if nombre(bilan.get(k)) is not None]
+    if seuls:
+        st.subheader("Ratios de l'entreprise")
+        st.dataframe(pd.DataFrame(seuls), hide_index=True, width="stretch")
+    evolution(bilans, bilan.get("type_bilan"))
+    st.stop()
+
+st.subheader("Position dans le secteur")
+st.caption(f"Groupe de comparaison : NAF {cohorte['code']}, CA {cohorte['tranche']}, "
+           f"exercice {cohorte['annee']}.")
+if cohorte["annee"] != annee:
+    st.warning(f"Les données sectorielles datent de {cohorte['annee']}, les comptes de {annee}.")
+
+lignes = []
+for cle, r in RATIOS.items():
+    v, q = nombre(bilan.get(cle)), quantiles(cohorte, cle)
+    if v is None or None in q:
+        continue
+    lignes.append({"Ratio": r.libelle, "Entreprise": fr(v, r.unite), "Médiane du secteur": fr(q[2], r.unite),
+                   "Position": position(v, q), "Signal": avis(v, q, r.sens), "Lecture": r.lecture,
+                   "_v": v, "_q": q, "_u": r.unite})
+
+if not lignes:
+    st.info("Aucun ratio commun à l'entreprise et au secteur.")
+    st.stop()
+
+surveiller, favorables = synthese(lignes)
+g, d = st.columns(2)
+with g:
+    st.markdown("**À surveiller**")
+    st.markdown("\n".join(f"- {t}" for t in surveiller) or "Aucun écart défavorable marqué.")
+with d:
+    st.markdown("**Points favorables**")
+    st.markdown("\n".join(f"- {t}" for t in favorables) or "Aucun écart favorable marqué.")
+
+st.dataframe(pd.DataFrame(lignes).drop(columns=["_v", "_q", "_u"]), hide_index=True, width="stretch")
+
+st.download_button("Exporter pour Excel (CSV)", export_csv(
+    {"Entreprise": ent["nom"], "SIREN": siren, "Exercice": bilan["date_cloture_exercice"],
+     "Groupe de comparaison": f"NAF {cohorte['code']}, CA {cohorte['tranche']}, {cohorte['annee']}",
+     "Source": "Données fictives" if demo else "Ratios INPI/BCE, Licence Ouverte 2.0",
+     **{f"Attention {n}": m for n, m in enumerate(alertes(bilan), 1)}},
+    [{k: v for k, v in x.items() if not k.startswith("_")} for x in lignes]),
+    file_name=f"comparaison_{siren}_{annee}.csv", mime="text/csv")
+
+choix = st.selectbox("Voir un ratio en détail", range(len(lignes)), format_func=lambda n: lignes[n]["Ratio"])
+x = lignes[choix]
+q = x["_q"]
+axe = f"{x['Ratio']}" + (f" ({x['_u']})" if x["_u"] else "")
+df = pd.DataFrame([{"q10": q[0], "q25": q[1], "q50": q[2], "q75": q[3], "q90": q[4], "v": x["_v"]}])
+base = alt.Chart(df)
+graphe = (base.mark_rule(color="#9aa5b1", size=3).encode(
+              x=alt.X("q10:Q", title=axe, scale=alt.Scale(zero=False)), x2="q90:Q")
+          + base.mark_bar(color="#c3d3e6", size=34).encode(x="q25:Q", x2="q75:Q")
+          + base.mark_tick(color="#33506e", size=34, thickness=3).encode(x="q50:Q")
+          + base.mark_point(color="#c2410c", size=190, filled=True, shape="diamond", opacity=1).encode(x="v:Q"))
+st.altair_chart(graphe.properties(height=120), width="stretch")
+st.caption("Losange : l'entreprise. Bande : la moitié centrale du secteur. Trait : la médiane. "
+           "Ligne : du 10ᵉ au 90ᵉ percentile.")
+evolution(bilans, bilan.get("type_bilan"))
+st.caption("Source : ratios INPI/BCE, Licence Ouverte 2.0. Un écart au secteur est une question à "
+           "creuser, pas un diagnostic." if not demo else
+           "Données entièrement fictives. Un écart au secteur est une question à creuser, pas un diagnostic.")
