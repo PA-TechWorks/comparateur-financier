@@ -6,10 +6,8 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from comparateur.analyse import (alertes, avis, export_csv, nettoyer_siren, nombre,
-                                  position, synthese)
-from comparateur.donnees import (DonneesIndisponibles, Secteurs, charger_entreprise,
-                                 fichier_secteurs, quantiles)
+from comparateur.analyse import alertes, export_csv, nettoyer_siren, nombre, position, signal, synthese
+from comparateur.donnees import DonneesIndisponibles, Secteurs, charger_entreprise, fichier_secteurs, quantiles
 from comparateur.ratios import RATIOS
 
 st.set_page_config(page_title="Comparateur financier", layout="wide")
@@ -20,6 +18,10 @@ def fr(x, unite="", dec=1):
     if x is None:
         return "n.d."
     return f"{x:,.{dec}f}".replace(",", "\u202f").replace(".", ",") + (f"\u00a0{unite}" if unite else "")
+
+
+def date_fr(iso):
+    return "/".join(reversed(iso[:10].split("-")))
 
 
 def euros(x):
@@ -58,7 +60,7 @@ def evolution(bilans, type_bilan):
     st.subheader("Évolution")
     cle = st.selectbox("Ratio à suivre", dispo, format_func=lambda k: RATIOS[k].libelle)
     r = RATIOS[cle]
-    df = pd.DataFrame([{"Exercice": b["date_cloture_exercice"], "Valeur": nombre(b.get(cle))} for b in memes])
+    df = pd.DataFrame([{"Exercice": b["date_cloture_exercice"][:7], "Valeur": nombre(b.get(cle))} for b in memes])
     st.altair_chart(alt.Chart(df).mark_line(point=alt.OverlayMarkDef(size=80), color="#33506e").encode(
         x=alt.X("Exercice:O", axis=alt.Axis(labelAngle=0)),
         y=alt.Y("Valeur:Q", title=r.libelle + (f" ({r.unite})" if r.unite else ""),
@@ -72,9 +74,8 @@ st.write("Situez une entreprise française par rapport à son secteur, à partir
 demo = st.toggle("Mode démo (données fictives, sans internet)", value=True,
                  help="Désactivez pour chercher une vraie entreprise.")
 if demo:
-    saisie = st.selectbox("Entreprise fictive", ["000000018", "000000026"],
-                          format_func={"000000018": "Boulangerie Exemple",
-                                       "000000026": "Conseil Exemple"}.get)
+    fictives = {"000000018": "Boulangerie Exemple", "000000026": "Conseil Exemple"}
+    saisie = st.selectbox("Entreprise fictive", list(fictives), format_func=lambda s: fictives[s])
 else:
     saisie = st.text_input("SIREN de l'entreprise", placeholder="Ex. : 552 032 534")
     if not saisie:
@@ -90,7 +91,7 @@ except (ValueError, DonneesIndisponibles) as e:
 
 bilans = ent["bilans"]
 i = st.selectbox("Exercice", range(len(bilans)), format_func=lambda n:
-                 f"{bilans[n]['date_cloture_exercice']}, "
+                 f"{date_fr(bilans[n]['date_cloture_exercice'])}, "
                  f"{TYPES.get(str(bilans[n].get('type_bilan')).upper(), 'type inconnu')}")
 bilan = bilans[i]
 ca = nombre(bilan.get("chiffre_d_affaires"))
@@ -143,7 +144,7 @@ for cle, r in RATIOS.items():
     if v is None or None in q:
         continue
     lignes.append({"Ratio": r.libelle, "Entreprise": fr(v, r.unite), "Médiane du secteur": fr(q[2], r.unite),
-                   "Position": position(v, q), "Signal": avis(v, q, r.sens), "Lecture": r.lecture,
+                   "Position": position(v, q), "Signal": signal(cle, bilan, q, r.sens), "Lecture": r.lecture,
                    "_v": v, "_q": q, "_u": r.unite})
 
 if not lignes:

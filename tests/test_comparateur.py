@@ -5,8 +5,19 @@ from pathlib import Path
 import pytest
 
 from comparateur import donnees
-from comparateur.analyse import (alertes, avis, bornes_tranche, cellule_sure, codes_naf, export_csv,
-                                  nettoyer_siren, nombre, position, synthese)
+from comparateur.analyse import (
+    alertes,
+    avis,
+    bornes_tranche,
+    cellule_sure,
+    codes_naf,
+    export_csv,
+    nettoyer_siren,
+    nombre,
+    position,
+    signal,
+    synthese,
+)
 from comparateur.donnees import DonneesIndisponibles, Secteurs, charger_entreprise, fichier_secteurs, quantiles
 
 Q = (0, 10, 20, 30, 40)
@@ -38,7 +49,7 @@ def test_tranches(texte, attendu):
 
 def test_position_aux_bornes():
     assert position(-1, Q) == "10 % les plus bas"
-    assert position(10, Q) == position(30, Q) == "Dans la moyenne du secteur"
+    assert position(10, Q) == position(30, Q) == "Dans la moitié centrale"
     assert position(40, Q) == "Haut" and position(41, Q) == "10 % les plus hauts"
     assert position(None, Q) is None
 
@@ -47,6 +58,24 @@ def test_avis_selon_le_sens():
     assert avis(35, Q, 1) == "favorable" and avis(35, Q, -1) == "à surveiller"
     assert avis(5, Q, 1) == "à surveiller" and avis(5, Q, -1) == "favorable"
     assert avis(35, Q, 0) == avis(20, Q, 1) == "neutre"
+
+
+def test_pas_de_contresens_sur_les_valeurs_negatives():
+    sain = {"chiffre_d_affaires": 100, "autonomie_financiere": 30, "caf_sur_ca": 5}
+    assert signal("taux_d_endettement", {**sain, "taux_d_endettement": 5}, Q, -1) == "favorable"
+    for cle, extra in (("taux_d_endettement", {"taux_d_endettement": -150}),
+                       ("taux_d_endettement", {"taux_d_endettement": 5, "autonomie_financiere": -4}),
+                       ("capacite_de_remboursement", {"capacite_de_remboursement": -3}),
+                       ("capacite_de_remboursement", {"capacite_de_remboursement": 3, "caf_sur_ca": -1}),
+                       ("marge_ebe", {"marge_ebe": 50, "chiffre_d_affaires": 0})):
+        assert signal(cle, {**sain, **extra}, Q, -1) == "non interprétable"
+    assert signal("credit_clients_jours", {**sain, "credit_clients_jours": 0}, (1, 2, 3, 4, 5), -1) == "à vérifier"
+
+
+def test_nom_de_colonne_hostile(tmp_path):
+    f = tmp_path / "s.csv"
+    f.write_text('"na""f; DROP TABLE s",taille,exercice,marge_ebe_q50\n43.21A,2M-10M,2022,5\n')
+    assert Secteurs(f).cohorte("43.21A", 3e6, 2022)["annee"] == 2022
 
 
 def test_alertes():
@@ -150,9 +179,10 @@ def test_interface_demo():
 
 
 def test_interface_si_secteurs_en_panne(monkeypatch):
-    from streamlit.testing.v1 import AppTest
     import streamlit as st
-    st.cache_data.clear(); st.cache_resource.clear()
+    from streamlit.testing.v1 import AppTest
+    st.cache_data.clear()
+    st.cache_resource.clear()
     demo = charger_entreprise("000000018", demo=True)
     def panne(demo=False):
         raise DonneesIndisponibles("Panne.")
@@ -161,4 +191,5 @@ def test_interface_si_secteurs_en_panne(monkeypatch):
     at = AppTest.from_file(APP, default_timeout=60).run()
     assert not at.exception and "restent consultables" in at.warning[0].value
     assert "Ratios de l'entreprise" in [x.value for x in at.subheader]
-    st.cache_data.clear(); st.cache_resource.clear()
+    st.cache_data.clear()
+    st.cache_resource.clear()

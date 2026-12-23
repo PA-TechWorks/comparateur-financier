@@ -4,6 +4,8 @@ import io
 import math
 import re
 
+from .ratios import RATIOS
+
 QUANTILES = (10, 25, 50, 75, 90)
 
 
@@ -67,10 +69,36 @@ def position(valeur, quantiles):
     if valeur < q25:
         return "Bas"
     if valeur <= q75:
-        return "Dans la moyenne du secteur"
+        return "Dans la moitié centrale"
     if valeur <= q90:
         return "Haut"
     return "10 % les plus hauts"
+
+
+SUR_CA = ("marge_ebe", "resultat_courant_avant_impots_sur_ca", "caf_sur_ca",
+          "poids_bfr_exploitation_sur_ca_jours")
+ZEROS_DOUTEUX = ("ratio_de_liquidite", "credit_clients_jours", "taux_d_endettement")
+
+
+def signal(cle, bilan, quantiles, sens):
+    """Avis sur un ratio, sauf si sa valeur n'a pas de sens économique.
+
+    Un endettement négatif vient de capitaux propres négatifs, et une capacité de
+    remboursement négative d'une CAF négative : les juger « favorables » serait un contresens.
+    """
+    valeur = nombre(bilan.get(cle))
+    ca = nombre(bilan.get("chiffre_d_affaires"))
+    autonomie = nombre(bilan.get("autonomie_financiere"))
+    caf = nombre(bilan.get("caf_sur_ca"))
+    if valeur is not None and (
+        (cle in SUR_CA and (ca is None or ca <= 0))
+        or (cle == "taux_d_endettement" and (valeur < 0 or (autonomie is not None and autonomie < 0)))
+        or (cle == "capacite_de_remboursement" and (valeur < 0 or (caf is not None and caf < 0)))
+    ):
+        return "non interprétable"
+    if valeur == 0 and cle in ZEROS_DOUTEUX:
+        return "à vérifier"
+    return avis(valeur, quantiles, sens)
 
 
 def avis(valeur, quantiles, sens):
@@ -101,8 +129,7 @@ def alertes(bilan):
                         "la comparaison sectorielle est peu pertinente.")
     if str(bilan.get("type_bilan")).upper() == "K":
         messages.append("Comptes consolidés : le secteur retenu est celui de la société mère, pas du groupe.")
-    zeros = [k for k in ("ratio_de_liquidite", "credit_clients_jours", "taux_d_endettement")
-             if v.get(k) == 0]
+    zeros = [RATIOS[k].libelle.lower() for k in ZEROS_DOUTEUX if v.get(k) == 0]
     if zeros:
         messages.append("Valeur 0 pour " + ", ".join(zeros)
                         + " : dans cette source, un zéro peut cacher une donnée manquante.")

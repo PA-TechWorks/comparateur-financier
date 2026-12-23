@@ -80,6 +80,11 @@ def fichier_secteurs(demo=False):
     return CACHE
 
 
+def _id(nom):
+    """Protège un nom de colonne venu du fichier avant de l'insérer en SQL."""
+    return '"' + nom.replace('"', '""') + '"'
+
+
 class Secteurs:
     """Interroge en SQL les percentiles par secteur, tranche de CA et exercice."""
 
@@ -108,21 +113,23 @@ class Secteurs:
             colonnes = sorted(colonnes, key=lambda c: prefere not in c.lower())
         for c in colonnes:
             vals = [x[0] for x in self.db.execute(
-                f'SELECT DISTINCT "{c}" FROM s WHERE "{c}" IS NOT NULL LIMIT 500').fetchall()]
+                f"SELECT DISTINCT {_id(c)} FROM s WHERE {_id(c)} IS NOT NULL LIMIT 500").fetchall()]  # noqa: S608
             if vals and sum(map(test, vals)) / len(vals) >= seuil:
                 return c
         return None
 
     def cohorte(self, naf, ca, annee):
         """Cherche la cohorte la plus proche : NAF précis d'abord, puis exercice le plus proche."""
+        naf_sql, annee_sql = _id(self.col_naf), _id(self.col_annee)
         for code in codes_naf(naf):
             curseur = self.db.execute(
                 f"""SELECT * FROM s
-                    WHERE upper(replace("{self.col_naf}", '.', '')) = ?
-                    ORDER BY abs(TRY_CAST(left("{self.col_annee}", 4) AS INTEGER) - ?) NULLS LAST,
-                             "{self.col_annee}" DESC""", [code, annee])
+                    WHERE upper(replace({naf_sql}, '.', '')) = ?
+                    ORDER BY abs(TRY_CAST(left({annee_sql}, 4) AS INTEGER) - ?) NULLS LAST,
+                             {annee_sql} DESC""",  # noqa: S608
+                [code, annee])
             noms = [d[0] for d in curseur.description]  # casse d'origine, utile pour les colonnes d'identification
-            for ligne in (dict(zip(noms, x)) for x in curseur.fetchall()):
+            for ligne in (dict(zip(noms, x, strict=True)) for x in curseur.fetchall()):
                 bornes = bornes_tranche(ligne[self.col_tranche]) if self.col_tranche else None
                 if self.col_tranche and (bornes is None or ca is None
                                          or not bornes[0] <= ca < bornes[1]):
