@@ -158,8 +158,14 @@ def synthese(lignes):
 def cellule_sure(valeur):
     """Empêche un tableur d'interpréter un texte comme une formule."""
     texte = str(valeur)
-    est_nombre = re.match(r"-\d", texte)
-    return "'" + texte if texte[:1] in ("=", "+", "-", "@", "\t", "\r") and not est_nombre else texte
+    est_nombre = re.fullmatch(r"-\d[\d\s.,]*(?:%|€|[kM]€|Md€|ans|j|j de CA)?", texte)
+    commence_mal = texte.lstrip()[:1] in ("=", "+", "-", "@") or texte[:1] in ("\t", "\r", "\n")
+    return "'" + texte if commence_mal and not est_nombre else texte
+
+
+def texte_brut(texte):
+    """Affiche tel quel un nom venu d'une source externe, sans mise en forme ni lien caché."""
+    return re.sub(r"([\\`*_\[\]$:#<>~|])", r"\\\1", " ".join(str(texte).split()))
 
 
 def export_csv(entete, lignes):

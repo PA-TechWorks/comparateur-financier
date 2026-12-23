@@ -16,6 +16,7 @@ RACINE = Path(__file__).resolve().parent.parent
 DEMO = RACINE / "demo"
 CACHE = RACINE / "data" / "secteurs.csv"
 
+TAILLE_MAX = 100_000_000  # octets ; le fichier sectoriel en fait environ 12 millions
 AGE_MAX = 180 * 24 * 3600  # le fichier sectoriel est rafraîchi tous les six mois
 
 URL_RATIOS = "https://data.economie.gouv.fr/api/records/1.0/search/"
@@ -67,7 +68,7 @@ def charger_entreprise(siren, demo=False):
         if fiche is None:
             raise DonneesIndisponibles("Entreprise introuvable.")
         rep = _json(URL_RATIOS, {"dataset": "ratios_inpi_bce", "q": f"siren:{siren}", "rows": 50})
-        e = {"nom": fiche.get("nom_complet", siren), "naf": fiche.get("activite_principale") or "",
+        e = {"nom": fiche.get("nom_complet") or siren, "naf": fiche.get("activite_principale") or "",
              "bilans": [x["fields"] for x in rep.get("records", [])]}
     bilans = sorted((b for b in e["bilans"] if b.get("date_cloture_exercice")),
                     key=lambda b: b["date_cloture_exercice"], reverse=True)
@@ -88,8 +89,12 @@ def fichier_secteurs(demo=False):
         try:
             with _get(URL_SECTEURS, timeout=60, stream=True) as r:
                 r.raise_for_status()
+                recu = 0
                 with partiel.open("wb") as f:
                     for bloc in r.iter_content(1 << 16):
+                        recu += len(bloc)
+                        if recu > TAILLE_MAX:
+                            raise DonneesIndisponibles("Fichier sectoriel anormalement gros.")
                         f.write(bloc)
             Secteurs(partiel)  # un fichier illisible ne remplace jamais le cache
             partiel.replace(CACHE)
@@ -153,7 +158,7 @@ class Secteurs:
     def _chercher(self, naf, annee, convient):
         naf_sql, annee_sql = _id(self.col_naf), _id(self.col_annee)
         for code in codes_naf(naf):
-            curseur = self.db.execute(
+            curseur = self.db.cursor().execute(  # un curseur par recherche : Streamlit peut en lancer plusieurs
                 f"""SELECT * FROM s
                     WHERE upper(replace({naf_sql}, '.', '')) = ?
                     ORDER BY abs(TRY_CAST(left({annee_sql}, 4) AS INTEGER) - ?) NULLS LAST,

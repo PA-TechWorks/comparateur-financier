@@ -17,6 +17,7 @@ from comparateur.analyse import (
     position,
     signal,
     synthese,
+    texte_brut,
 )
 from comparateur.donnees import DonneesIndisponibles, Secteurs, charger_entreprise, fichier_secteurs, quantiles
 
@@ -104,6 +105,41 @@ def test_certificats_du_systeme():
     import truststore
     adaptateur = donnees._CertificatsDuSysteme()
     assert isinstance(adaptateur.poolmanager.connection_pool_kw["ssl_context"], truststore.SSLContext)
+
+
+def test_export_refuse_les_formules_deguisees():
+    for piege in ("-1+cmd|' /C calc'!A0", " =1+1", "\t=1", "-1-1", "@SUM(A1)"):
+        assert cellule_sure(piege).startswith("'")
+    for normal in ("-9,0\u00a0j de CA", "-36,0\u00a0%", "-1\u202f609,9\u00a0j", "Boulangerie"):
+        assert cellule_sure(normal) == normal
+
+
+def test_nom_externe_sans_mise_en_forme():
+    assert texte_brut("[clic](https://www.data.gouv.fr)") == r"\[clic\](https\://www.data.gouv.fr)"
+    assert texte_brut("Boulangerie Dupont & Fils") == "Boulangerie Dupont & Fils"
+
+
+def test_telechargement_anormalement_gros_refuse(tmp_path, monkeypatch):
+    monkeypatch.setattr(donnees, "CACHE", tmp_path / "data" / "secteurs.csv")
+    monkeypatch.setattr(donnees, "TAILLE_MAX", 10)
+    monkeypatch.setattr(donnees, "_get", lambda *a, **k: Reponse(b"x" * 11))
+    with pytest.raises(DonneesIndisponibles):
+        fichier_secteurs()
+    assert list((tmp_path / "data").iterdir()) == []
+
+
+def test_position_masquee_si_ratio_non_interpretable(monkeypatch):
+    import streamlit as st
+    from streamlit.testing.v1 import AppTest
+    st.cache_data.clear()
+    e = charger_entreprise("000000018", demo=True)
+    e["bilans"][0] |= {"taux_d_endettement": -50, "autonomie_financiere": -10}
+    monkeypatch.setattr(donnees, "charger_entreprise", lambda s, d=False: e)
+    at = AppTest.from_file(APP, default_timeout=60).run()
+    t = at.dataframe[0].value.set_index("Ratio")
+    st.cache_data.clear()
+    assert not at.exception
+    assert tuple(t.loc["Taux d'endettement", ["Position", "Signal"]]) == ("—", "non interprétable")
 
 
 def test_alertes():

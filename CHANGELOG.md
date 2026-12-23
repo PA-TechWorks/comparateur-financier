@@ -1,5 +1,11 @@
 # Historique
 
+## 1.2.1 (2026-12-23)
+
+- Correction : la position dans le secteur n'est plus affichée pour un ratio non interprétable ou à vérifier.
+- Sécurité : l'export Excel neutralise aussi les formules déguisées en nombre négatif.
+- Sécurité : nom d'entreprise affiché en texte brut et taille du téléchargement limitée.
+
 ## 1.2.0 (2026-12-23)
 
 Premiers essais sur de vraies entreprises.

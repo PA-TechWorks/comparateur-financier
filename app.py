@@ -6,7 +6,16 @@ import altair as alt
 import pandas as pd
 import streamlit as st
 
-from comparateur.analyse import alertes, export_csv, nettoyer_siren, nombre, position, signal, synthese
+from comparateur.analyse import (
+    alertes,
+    export_csv,
+    nettoyer_siren,
+    nombre,
+    position,
+    signal,
+    synthese,
+    texte_brut,
+)
 from comparateur.donnees import DonneesIndisponibles, Secteurs, charger_entreprise, fichier_secteurs, quantiles
 from comparateur.ratios import RATIOS
 
@@ -97,7 +106,7 @@ i = st.selectbox("Exercice", range(len(bilans)), format_func=lambda n:
 bilan = bilans[i]
 ca = nombre(bilan.get("chiffre_d_affaires"))
 
-st.header(ent["nom"])
+st.header(texte_brut(ent["nom"]))
 a, b, c = st.columns(3)
 # Un compte de résultat confidentiel est noté 0 dans la source.
 masque = not ca and str(bilan.get("confidentiality") or "Public").lower() != "public"
@@ -149,8 +158,10 @@ for cle, r in RATIOS.items():
     v, q = nombre(bilan.get(cle)), quantiles(cohorte, cle)
     if v is None or None in q:
         continue
+    s = signal(cle, bilan, q, r.sens)
+    lisible = s not in ("non interprétable", "à vérifier")
     lignes.append({"Ratio": r.libelle, "Entreprise": fr(v, r.unite), "Médiane du secteur": fr(q[2], r.unite),
-                   "Position": position(v, q), "Signal": signal(cle, bilan, q, r.sens), "Lecture": r.lecture,
+                   "Position": position(v, q) if lisible else "—", "Signal": s, "Lecture": r.lecture,
                    "_v": v, "_q": q, "_u": r.unite})
 
 if not lignes:
