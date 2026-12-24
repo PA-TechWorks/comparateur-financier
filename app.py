@@ -109,6 +109,11 @@ def lire_fichiers(fichiers):
     return regrouper(lus.values()), erreurs
 
 
+def oublier_fec():
+    for cle in ("fec_lus", "fec_naf"):
+        st.session_state.pop(cle, None)
+
+
 def en_local():
     """Vrai si la page est ouverte sur l'ordinateur qui fait tourner l'application."""
     return urlparse(st.context.url or "http://localhost").hostname in {"localhost", "127.0.0.1", "::1"}
@@ -132,10 +137,10 @@ def page_fec():
                                    type=["txt", "csv"], accept_multiple_files=True, key=f"fec_{serie}")
         fichiers = [(f.file_id, f.name, f.getvalue) for f in deposes or []]
     if not fichiers:
-        st.session_state.pop("fec_lus", None)
+        oublier_fec()
         return
     if not fictifs and st.button("Effacer mes fichiers"):
-        st.session_state.pop("fec_lus", None)
+        oublier_fec()
         st.session_state["fec_serie"] = serie + 1
         st.rerun()
 
@@ -145,9 +150,9 @@ def page_fec():
         st.error(e)
     if not dossiers:
         return
-    if st.toggle("Afficher les SIREN", help="Masqués par défaut, pour un écran partagé ou une capture."):
-        for d in dossiers:
-            d["nom"] += f" ({d['siren']})" if d["siren"] else " (SIREN absent)"
+    if any(d["siren"] for d in dossiers) and st.toggle(
+            "Afficher les SIREN", help="Masqués par défaut, pour un écran partagé ou une capture."):
+        st.caption(" ; ".join(f"{d['nom']} : {d['siren'] or 'SIREN absent'}" for d in dossiers))
 
     dossier = dossiers[0]
     gauche, droite = st.container(), None
@@ -158,9 +163,12 @@ def page_fec():
         dossier = gauche.selectbox("Dossier à analyser", dossiers, format_func=lambda d: d["nom"])
     numero = dossiers.index(dossier) + 1
     cle = f"{serie}_{fictifs}_{dossier['siren'] or dossier['nom']}"  # retirer un fichier ne décale pas les saisies
+    nafs = st.session_state.setdefault("fec_naf", {})  # garde la saisie en changeant de dossier
     naf = (droite or gauche).text_input(
         "Code NAF de ce dossier", placeholder="Ex. : 10.71C", max_chars=6, key=f"naf_{cle}",
+        value=nafs.get(cle, ""),
         help="À saisir vous-même : le SIREN de votre client n'est envoyé à aucun service.")
+    nafs[cle] = naf
     if not naf:
         st.caption("Sans code NAF, les ratios s'affichent sans comparaison au secteur.")
     analyse({"nom": dossier["nom"], "naf": naf.strip().upper(), "bilans": dossier["bilans"],
@@ -175,5 +183,5 @@ st.write("Situez une entreprise française par rapport à son secteur : "
          "marge, endettement, liquidité, BFR, délais clients.")
 mode = st.radio("Que voulez-vous analyser ?", (ENTREPRISE, FEC, EXEMPLE), horizontal=True)
 if mode != FEC:
-    st.session_state.pop("fec_lus", None)  # quitter la page oublie les FEC
+    oublier_fec()  # quitter la page oublie les FEC
 {ENTREPRISE: page_entreprise, FEC: page_fec, EXEMPLE: page_exemple}[mode]()

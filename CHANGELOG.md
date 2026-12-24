@@ -1,5 +1,14 @@
 # Historique
 
+## 1.5.1 (2026-12-24)
+
+- Correction : un séparateur en trop en fin de ligne décalait les colonnes du FEC et faussait les ratios.
+- Correction : afficher les SIREN ou changer de dossier n'efface plus le dossier choisi ni le code NAF saisi.
+- Correction : une date fausse dans le nom du fichier ou dans une écriture ne fausse plus la durée de l'exercice.
+- Exercice qui ne dure pas 12 mois : ratios en jours et capacité de remboursement ramenés à 12 mois.
+- Dates JJ/MM/AAAA ou AAAA-MM-JJ et montants « 1.234,56 » acceptés ; les anomalies indiquent la ligne à vérifier.
+- Nouveau plan comptable appliqué selon la date d'ouverture de l'exercice.
+
 ## 1.5.0 (2026-12-24)
 
 - Nouveau : analyse d'un ou plusieurs FEC, par exercice et par entreprise, avec comparaison des dossiers côte à côte.

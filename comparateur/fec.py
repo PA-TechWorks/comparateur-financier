@@ -32,15 +32,26 @@ def _nom_colonne(nom):
 
 
 def _centimes(serie):
-    """Montants en centimes entiers, pour des totaux exacts. Renvoie aussi le nombre d'illisibles."""
-    texte = serie.fillna("").str.replace(r'[\s"\u202f\u00a0]', "", regex=True).str.replace(",", ".", regex=False)
+    """Montants en centimes entiers, pour des totaux exacts. Renvoie aussi les lignes illisibles."""
+    texte = serie.fillna("").str.replace(r'[\s"\u202f\u00a0]', "", regex=True)
+    milliers = texte.str.contains(",", regex=False) & texte.str.contains(".", regex=False)  # 1.234,56
+    texte = texte.where(~milliers, texte.str.replace(".", "", regex=False)).str.replace(",", ".", regex=False)
     valeurs = pd.to_numeric(texte.where(texte != "", "0"), errors="coerce")
     valeurs = valeurs.where(valeurs.abs() < 1e13)  # écarte aussi l'infini
-    return (valeurs.fillna(0) * 100).round().astype("int64"), int(valeurs.isna().sum())
+    return (valeurs.fillna(0) * 100).round().astype("int64"), valeurs.isna()
+
+
+def _dates(serie):
+    """Dates au format de la norme (AAAAMMJJ), sinon AAAA-MM-JJ ou JJ/MM/AAAA."""
+    texte = serie.fillna("").str.strip(' "')
+    jours = pd.to_datetime(texte, format="%Y%m%d", errors="coerce")
+    for autre in ("%Y-%m-%d", "%d/%m/%Y"):
+        jours = jours.fillna(pd.to_datetime(texte, format=autre, errors="coerce"))
+    return jours
 
 
 def lire_fec(contenu, nom=""):
-    """Renvoie {'siren', 'cloture', 'mois', 'soldes', 'tva', 'controles'} à partir des octets d'un FEC."""
+    """Renvoie {'siren', 'ouverture', 'cloture', 'mois', 'soldes', 'tva', 'controles'} depuis les octets d'un FEC."""
     if not contenu:
         raise FecIllisible("Fichier vide.")
     encodage = _decoder(contenu)
@@ -48,6 +59,7 @@ def lire_fec(contenu, nom=""):
         entete = contenu[:8192].decode(encodage, errors="ignore").splitlines()[0]
         separateur = max("\t|;", key=entete.count)
         df = pd.read_csv(io.BytesIO(contenu), sep=separateur, dtype=str, encoding=encodage, quoting=3,
+                         index_col=False,  # sinon un séparateur en fin de ligne décale toutes les colonnes
                          usecols=lambda c: _nom_colonne(c) in COLONNES)
     except (ValueError, IndexError, pd.errors.ParserError):
         raise FecIllisible("Ce fichier n'a pas la structure d'un FEC.") from None
@@ -66,18 +78,20 @@ def lire_fec(contenu, nom=""):
     df["credit"], faux_credit = _centimes(df["credit"])
     df["solde"] = df["debit"] - df["credit"]
     df["comptenum"] = df["comptenum"].fillna("").str.strip(' "')
-    jours = pd.to_datetime(df["ecrituredate"].fillna("").str.strip(' "'), format="%Y%m%d", errors="coerce")
+    jours = _dates(df["ecrituredate"])
 
     trouve = re.search(r"(\d{9})FEC(\d{8})", str(nom), re.IGNORECASE)
     siren, cloture = (trouve.group(1), _jour(trouve.group(2))) if trouve else (None, None)
     controles = []
-    if cloture is None:
-        if jours.isna().all():
-            raise FecIllisible("Aucune date d'écriture lisible.")
+    if jours.isna().all():
+        raise FecIllisible("Aucune date d'écriture lisible.")
+    if cloture is None or not _dans_exercice(jours, cloture).any():
+        controles.append("Nom de fichier non conforme (SIREN + FEC + date) : clôture déduite des écritures."
+                         if cloture is None else
+                         "La date du nom de fichier ne correspond pas aux écritures : clôture déduite des écritures.")
         cloture = (jours.max() + pd.offsets.MonthEnd(0)).date()
-        controles.append("Nom de fichier non conforme (SIREN + FEC + date) : clôture déduite des écritures.")
-    debut = jours.min()
-    mois = None if pd.isna(debut) else (cloture.year - debut.year) * 12 + cloture.month - debut.month + 1
+    debut = jours[_dans_exercice(jours, cloture)].min()
+    mois = (cloture.year - debut.year) * 12 + cloture.month - debut.month + 1
 
     # Un groupe par écriture ; le journal suffit à distinguer deux numérotations.
     ecritures = df[df["ecriturenum"].notna()].groupby(["journalcode", "ecriturenum"], dropna=False)["solde"].sum()
@@ -86,9 +100,9 @@ def lire_fec(contenu, nom=""):
     tva = -int(df.loc[vente.transform("any") & df["comptenum"].str.startswith(("4457", "4458")), "solde"].sum()) / 100
     comptes = df.groupby("comptenum")["solde"].sum()
     soldes = {str(c): int(v) / 100 for c, v in comptes.items() if v}
-    controles += _controles(df, jours, cloture, mois, faux_debit + faux_credit, int((ecritures != 0).sum()), soldes)
-    return {"siren": siren, "cloture": cloture.isoformat(), "mois": mois, "soldes": soldes, "tva": max(tva, 0),
-            "controles": controles}
+    controles += _controles(df, jours, cloture, mois, faux_debit | faux_credit, int((ecritures != 0).sum()), soldes)
+    return {"siren": siren, "ouverture": debut.date().isoformat(), "cloture": cloture.isoformat(), "mois": mois,
+            "soldes": soldes, "tva": max(tva, 0), "controles": controles}
 
 
 def _jour(texte):
@@ -98,23 +112,37 @@ def _jour(texte):
         return None
 
 
+def _dans_exercice(jours, cloture):
+    """Un exercice dure 24 mois au plus : les autres dates sont des erreurs de saisie."""
+    fin = pd.Timestamp(cloture)
+    return (jours <= fin) & (jours > fin - pd.DateOffset(months=24))
+
+
+def _premiere_ligne(masque):
+    return f"la première vers la ligne {int(masque.idxmax()) + 2}"  # l'en-tête est la ligne 1
+
+
 def _controles(df, jours, cloture, mois, illisibles, desequilibrees, soldes):
     messages = []
     ecart = int(df["solde"].sum())
     if ecart:
-        messages.append(f"Total débit et total crédit différents : écart de {abs(ecart) / 100:.2f} €.")
+        messages.append("Total débit et total crédit différents : écart de "
+                        + f"{abs(ecart) / 100:,.2f}".replace(",", "\u202f").replace(".", ",")
+                        + "\u00a0€. Vérifiez l'export, les ratios ne sont pas fiables.")
     if desequilibrees:
         messages.append(f"{desequilibrees} écriture(s) déséquilibrée(s).")
-    if illisibles:
-        messages.append(f"{illisibles} montant(s) illisible(s), comptés pour zéro.")
+    if illisibles.any():
+        messages.append(f"{int(illisibles.sum())} ligne(s) avec un montant illisible, compté pour zéro "
+                        f"({_premiere_ligne(illisibles)}).")
     if jours.isna().any():
-        messages.append(f"{int(jours.isna().sum())} date(s) d'écriture illisible(s).")
-    apres = int((jours > pd.Timestamp(cloture)).sum())
-    if apres:
-        messages.append(f"{apres} ligne(s) datée(s) après la clôture.")
-    if mois is not None and mois != 12:
-        messages.append(f"Exercice de {mois} mois environ : les ratios en jours et en % ne se comparent pas "
-                        "directement à un exercice de 12 mois.")
+        messages.append(f"{int(jours.isna().sum())} date(s) d'écriture illisible(s) "
+                        f"({_premiere_ligne(jours.isna())}).")
+    hors = jours.notna() & ~_dans_exercice(jours, cloture)
+    if hors.any():
+        messages.append(f"{int(hors.sum())} ligne(s) datée(s) hors de l'exercice ({_premiere_ligne(hors)}).")
+    if mois != 12:
+        messages.append(f"Exercice de {mois} mois environ : les ratios en jours, la capacité de remboursement et la "
+                        "tranche de CA sont ramenés à 12 mois.")
     if not any(c.startswith(("6", "7")) for c in soldes):
         messages.append("Comptes de charges et de produits soldés ou absents : résultat et marges non calculables.")
     if not any(c.startswith("10") for c in soldes):
@@ -133,7 +161,8 @@ def bilan_depuis_fec(fec):
     La liasse fiscale demande des retraitements qu'un FEC ne contient pas (compensations par tiers,
     échéances) : de légers écarts avec les comptes déposés sont normaux."""
     soldes = fec["soldes"]
-    pcg_2025 = fec["cloture"] >= "2025-12-31"  # comptes 657, 747 et 757 du nouveau plan comptable
+    pcg_2025 = fec["ouverture"] >= "2025-01-01"  # comptes 657, 747 et 757 du nouveau plan comptable
+    annee = fec["mois"] / 12  # la source suppose des exercices de 12 mois
 
     def choisis(prefixes, sauf):
         return [v for c, v in soldes.items() if c.startswith(prefixes) and not c.startswith(tuple(sauf))]
@@ -171,6 +200,7 @@ def bilan_depuis_fec(fec):
 
     bilan = {
         "date_cloture_exercice": fec["cloture"], "type_bilan": "FEC", "confidentiality": "Public",
+        "mois": fec["mois"],
         "autonomie_financiere": _division(capitaux, passif),
         "taux_d_endettement": _division(emprunts + concours, capitaux),
         "ratio_de_liquidite": _division(
@@ -179,15 +209,16 @@ def bilan_depuis_fec(fec):
     }
     if gestion:
         bilan |= {
-            "chiffre_d_affaires": round(ca, 2), "ebe": round(ebe, 2), "resultat_net": round(resultat, 2),
+            "chiffre_d_affaires": round(ca, 2), "ca_annuel": round(ca / annee, 2),
+            "ebe": round(ebe, 2), "resultat_net": round(resultat, 2),
             "marge_ebe": _division(ebe, ca + subventions),
             "resultat_courant_avant_impots_sur_ca": _division(courant, ca + subventions),
             "caf_sur_ca": _division(caf, ca + subventions),
-            "capacite_de_remboursement": _division(emprunts, caf, 1),
+            "capacite_de_remboursement": _division(emprunts, caf / annee, 1),
             "poids_bfr_exploitation_sur_ca_jours": _division(
-                stocks + creances - dettes_court_terme - produits_avance, ca, 360),
-            "credit_clients_jours": _division(debiteurs("41"), ca + fec["tva"], 360),
-            "rotation_des_stocks_jours": _division(s("3", sauf=("39",)), ca, 360),
+                stocks + creances - dettes_court_terme - produits_avance, ca, 360 * annee),
+            "credit_clients_jours": _division(debiteurs("41"), ca + fec["tva"], 360 * annee),
+            "rotation_des_stocks_jours": _division(s("3", sauf=("39",)), ca, 360 * annee),
         }
     return bilan
 

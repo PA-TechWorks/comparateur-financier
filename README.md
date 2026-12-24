@@ -66,9 +66,9 @@ streamlit run app.py
 - L'export Excel contient les ratios du dossier : rangez-le comme tout document de travail.
 - Respectez les règles de votre cabinet et le secret professionnel avant d'utiliser le FEC d'un client.
 
-Contrôles faits à la lecture : équilibre débit et crédit, écritures déséquilibrées, montants et dates illisibles, durée de l'exercice, à-nouveaux absents. Ce n'est pas un test de conformité fiscale du FEC.
+Contrôles faits à la lecture : équilibre débit et crédit, écritures déséquilibrées, montants et dates illisibles, dates hors exercice, à-nouveaux absents. Pour un exercice qui ne dure pas 12 mois, les ratios en jours et la capacité de remboursement sont ramenés à 12 mois. Ce n'est pas un test de conformité fiscale du FEC.
 
-Les ratios suivent les définitions INPI/BCE, à partir des soldes des comptes. De légers écarts avec la liasse sont normaux : compensations entre tiers, comptes 16 et 45 classés en dettes financières, retraitements de fin d'exercice.
+Les ratios suivent les définitions INPI/BCE, à partir des soldes des comptes. Sur une liasse fictive, les 11 ratios sont identiques à ceux calculés case par case. De légers écarts avec la liasse sont normaux : compensations entre tiers, comptes 16 et 45 classés en dettes financières, retraitements de fin d'exercice.
 
 ## Questions fréquentes
 

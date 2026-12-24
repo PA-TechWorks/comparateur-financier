@@ -142,9 +142,11 @@ def analyse(ent, base_secteurs, source, cle_widget, controles=None):
                      f"{TYPES.get(str(bilans[n].get('type_bilan')).upper(), 'type inconnu')}")
     bilan = bilans[i]
     annee = int(bilan["date_cloture_exercice"][:4])
-    ca = nombre(bilan.get("chiffre_d_affaires"))
+    ca = nombre(bilan.get("ca_annuel", bilan.get("chiffre_d_affaires")))
 
     precedent = exercice_precedent(bilans, bilan)
+    if precedent and precedent.get("mois") != bilan.get("mois"):
+        precedent = None  # durées différentes : la variation n'aurait pas de sens
     avant = montants(precedent) if precedent else (None, None, None)
     titres = ("Chiffre d'affaires", "EBE", "Résultat net")
     for n, (colonne, titre) in enumerate(zip(st.columns(3), titres, strict=True)):
