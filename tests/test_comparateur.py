@@ -20,6 +20,7 @@ from comparateur.analyse import (
     nettoyer_siren,
     nombre,
     position,
+    rang,
     signal,
     synthese,
     texte_brut,
@@ -58,6 +59,12 @@ def test_position_aux_bornes():
     assert position(10, Q) == position(30, Q) == "Dans la moitié centrale"
     assert position(40, Q) == "Haut" and position(41, Q) == "10 % les plus hauts"
     assert position(None, Q) is None
+
+
+def test_rang_dans_le_secteur():
+    assert [rang(v, Q) for v in (-1, 0, 10, 20, 25, 40, 41)] == [5, 10, 25, 50, 62.5, 90, 95]
+    assert rang(0, (0, 0, 0, 0, 5)) == 50 and rang(None, Q) is None
+    assert rang(5, (0, 0, 0, 0, 10)) == 82.5
 
 
 def test_avis_selon_le_sens():
@@ -141,6 +148,7 @@ def test_position_masquee_si_ratio_non_interpretable(monkeypatch):
     e["bilans"][0] |= {"taux_d_endettement": -50, "autonomie_financiere": -10}
     monkeypatch.setattr(donnees, "charger_entreprise", lambda s, d=False: e)
     at = AppTest.from_file(APP, default_timeout=60).run()
+    at.radio[0].set_value("Exemple fictif").run()
     t = at.dataframe[0].value.set_index("Ratio")
     st.cache_data.clear()
     assert not at.exception
@@ -194,7 +202,6 @@ def test_interface_recherche_par_nom(monkeypatch):
     monkeypatch.setattr(donnees, "_json", faux)
     monkeypatch.setattr(donnees, "fichier_secteurs", lambda demo=False: donnees.DEMO / "secteurs.csv")
     at = AppTest.from_file(APP, default_timeout=60).run()
-    at.toggle[0].set_value(False).run()
     at.text_input[0].input("un nom").run()
     st.cache_data.clear()
     st.cache_resource.clear()
@@ -349,6 +356,7 @@ APP = str(Path(__file__).parent.parent / "app.py")
 def test_interface_demo():
     from streamlit.testing.v1 import AppTest
     at = AppTest.from_file(APP, default_timeout=60).run()
+    at.radio[0].set_value("Exemple fictif").run()
     assert not at.exception and at.header[0].value.startswith("Boulangerie")
     at.selectbox[0].set_value("000000026").run()
     assert not at.exception and at.header[0].value.startswith("Conseil")
@@ -365,7 +373,8 @@ def test_interface_si_secteurs_en_panne(monkeypatch):
     monkeypatch.setattr(donnees, "charger_entreprise", lambda s, d=False: demo)
     monkeypatch.setattr(donnees, "fichier_secteurs", panne)
     at = AppTest.from_file(APP, default_timeout=60).run()
-    assert not at.exception and "restent consultables" in at.warning[0].value
+    at.radio[0].set_value("Exemple fictif").run()
+    assert not at.exception and any("restent consultables" in w.value for w in at.warning)
     assert "Ratios de l'entreprise" in [x.value for x in at.subheader]
     st.cache_data.clear()
     st.cache_resource.clear()

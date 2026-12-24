@@ -6,6 +6,7 @@ import math
 import re
 from datetime import date
 from functools import cache
+from itertools import pairwise
 from pathlib import Path
 
 from .ratios import RATIOS
@@ -111,6 +112,24 @@ def position(valeur, quantiles):
     return "10 % les plus hauts"
 
 
+def rang(valeur, quantiles):
+    """Place estimée de 0 à 100 dans le secteur, par interpolation entre les percentiles connus.
+
+    Au-delà des 10 % extrêmes, la source ne dit rien de plus : la place est fixée à 5 ou 95."""
+    if valeur is None or any(q is None for q in quantiles):
+        return None
+    if valeur < quantiles[0]:
+        return 5.0
+    if valeur > quantiles[-1]:
+        return 95.0
+    if quantiles[1] <= valeur <= quantiles[3] and quantiles[1] == quantiles[3]:
+        return 50.0
+    for (p1, q1), (p2, q2) in pairwise(zip(QUANTILES, quantiles, strict=True)):
+        if q1 <= valeur <= q2:
+            return float(p2 if q1 == q2 else p1 + (p2 - p1) * (valeur - q1) / (q2 - q1))
+    return None
+
+
 SUR_CA = ("marge_ebe", "resultat_courant_avant_impots_sur_ca", "caf_sur_ca",
           "poids_bfr_exploitation_sur_ca_jours")
 ZEROS_DOUTEUX = ("ratio_de_liquidite", "credit_clients_jours", "taux_d_endettement",
@@ -165,7 +184,7 @@ def signal(cle, bilan, quantiles, sens):
         return "non interprétable"  # l'essentiel du résultat ne vient pas du CA : holding, produits exceptionnels
     if valeur == 0 and cle == "rotation_des_stocks_jours" and str(bilan.get("type_bilan")).upper() == "K":
         return "à vérifier"  # le plus souvent non renseigné dans les comptes consolidés
-    if valeur == 0 and cle in ZEROS_DOUTEUX:
+    if valeur == 0 and cle in ZEROS_DOUTEUX and bilan.get("type_bilan") != "FEC":
         return "à vérifier"
     return avis(valeur, quantiles, sens)
 
@@ -203,7 +222,8 @@ def alertes(bilan):
                         "la comparaison sectorielle est peu pertinente.")
     if str(bilan.get("type_bilan")).upper() == "K":
         messages.append("Comptes consolidés : le secteur retenu est celui de la société mère, pas du groupe.")
-    zeros = [RATIOS[k].libelle.lower() for k in ZEROS_DOUTEUX if v.get(k) == 0]
+    zeros = [RATIOS[k].libelle.lower() for k in ZEROS_DOUTEUX
+             if v.get(k) == 0 and bilan.get("type_bilan") != "FEC"]
     if zeros:
         messages.append("Valeur 0 pour " + ", ".join(zeros)
                         + " : dans cette source, un zéro peut cacher une donnée manquante.")

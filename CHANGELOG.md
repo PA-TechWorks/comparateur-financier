@@ -1,5 +1,12 @@
 # Historique
 
+## 1.5.0 (2026-12-24)
+
+- Nouveau : analyse d'un ou plusieurs FEC, par exercice et par entreprise, avec comparaison des dossiers côte à côte.
+- Confidentialité : FEC lus en mémoire, sans envoi ni enregistrement, SIREN masqué, tiers et libellés ignorés.
+- Interface revue : trois choix au départ, onglets Synthèse, Tous les ratios et Évolution, points de vigilance regroupés.
+- Un seul graphique situe tous les ratios dans le secteur.
+
 ## 1.4.0 (2026-12-24)
 
 Évaluation sur 800 vrais bilans.

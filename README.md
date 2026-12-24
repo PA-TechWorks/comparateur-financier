@@ -2,11 +2,11 @@
 
 [![tests](https://github.com/PA-TechWorks/comparateur-financier/actions/workflows/tests.yml/badge.svg)](https://github.com/PA-TechWorks/comparateur-financier/actions/workflows/tests.yml)
 
-Outil gratuit et open source d'**analyse financière** pour les entreprises françaises. À partir d'un **nom** ou d'un **SIREN**, il compare les **ratios financiers** issus des comptes annuels publics à ceux du même **secteur d'activité (code NAF)** et de la même taille, puis signale les écarts à examiner.
+Outil gratuit et open source d'**analyse financière** pour les entreprises françaises. À partir d'un **nom**, d'un **SIREN** ou de vos **fichiers FEC** (fichier des écritures comptables), il compare les **ratios financiers** à ceux du même **secteur d'activité (code NAF)** et de la même taille, puis signale les écarts à examiner.
 
 ![Comparaison des ratios d'une boulangerie fictive avec son secteur](docs/capture.png)
 
-*Mode démo : entreprise et chiffres fictifs.*
+*Exemple fictif : entreprise et chiffres inventés.*
 
 ## Pour qui ?
 
@@ -23,7 +23,11 @@ Outil gratuit et open source d'**analyse financière** pour les entreprises fran
    - Windows : `lancer-windows.bat`
    - Mac : `lancer-mac-linux.command` (si le système le bloque : clic droit, puis Ouvrir)
 
-L'application s'ouvre dans le navigateur, en mode démo. Désactivez ce mode pour chercher une vraie entreprise, par son nom ou son SIREN.
+L'application s'ouvre dans le navigateur. Trois choix :
+
+- **Une entreprise** : ses comptes publics, par nom, SIREN ou numéro de TVA.
+- **Mes fichiers FEC** : un ou plusieurs FEC, pour plusieurs exercices ou plusieurs dossiers.
+- **Exemple fictif** : pour découvrir l'outil sans internet.
 
 <details>
 <summary>En ligne de commande</summary>
@@ -38,9 +42,10 @@ streamlit run app.py
 
 - Le CA, l'EBE et le résultat net, avec leur **variation sur un an**.
 - Les **points à surveiller** et les **points favorables**, en phrases.
-- La position de chaque ratio dans le secteur : médiane, quartiles, 10ᵉ et 90ᵉ percentiles.
+- La **place de chaque ratio dans le secteur**, sur un seul graphique, et le détail en tableau.
 - L'**évolution sur plusieurs exercices**, quand les comptes sont disponibles.
 - Des alertes de lecture : CAF négative, capitaux propres négatifs, holding, comptes consolidés, données confidentielles.
+- La **comparaison de plusieurs dossiers** côte à côte, à partir de leurs FEC.
 - Un **export pour Excel** (CSV).
 
 ## Ratios comparés
@@ -51,6 +56,19 @@ streamlit run app.py
 | Structure financière | Autonomie financière, taux d'endettement, capacité de remboursement |
 | Liquidité et cycle d'exploitation | Liquidité, BFR en jours de CA, crédit clients, rotation des stocks |
 | Investissement | Vétusté des immobilisations |
+
+## Fichiers FEC et données confidentielles
+
+- Les FEC sont lus en mémoire, sur votre ordinateur. L'application ne les envoie pas et ne les enregistre pas.
+- Les noms de tiers, les comptes auxiliaires et les libellés ne sont pas chargés dans les calculs. Seuls des totaux par compte sont gardés, jusqu'à ce que vous quittiez la page.
+- Le SIREN du dossier est masqué par défaut et n'est transmis à aucun service. Vous saisissez vous-même le code NAF.
+- L'analyse des FEC est refusée si l'application est ouverte depuis un site internet.
+- L'export Excel contient les ratios du dossier : rangez-le comme tout document de travail.
+- Respectez les règles de votre cabinet et le secret professionnel avant d'utiliser le FEC d'un client.
+
+Contrôles faits à la lecture : équilibre débit et crédit, écritures déséquilibrées, montants et dates illisibles, durée de l'exercice, à-nouveaux absents. Ce n'est pas un test de conformité fiscale du FEC.
+
+Les ratios suivent les définitions INPI/BCE, à partir des soldes des comptes. De légers écarts avec la liasse sont normaux : compensations entre tiers, comptes 16 et 45 classés en dettes financières, retraitements de fin d'exercice.
 
 ## Questions fréquentes
 
@@ -70,7 +88,7 @@ Le ratio sort de la moitié centrale du secteur, du côté généralement défav
 Le calcul existe, mais n'a pas de sens économique : endettement avec des capitaux propres négatifs, capacité de remboursement avec une CAF négative, ratio sur un CA nul, résultat supérieur au CA (holding). « À vérifier » signale un zéro qui peut cacher une donnée manquante.
 
 **Mes recherches sont-elles envoyées quelque part ?**
-L'application tourne sur votre ordinateur. Seuls le nom ou le SIREN recherchés sont transmis aux API publiques citées ci-dessus.
+L'application tourne sur votre ordinateur. Pour une entreprise, seuls le nom ou le SIREN recherchés sont transmis aux API publiques citées ci-dessus. Pour un FEC, rien n'est transmis.
 
 **D'où viennent les formules ?**
 De la [documentation officielle du jeu de données](https://data.economie.gouv.fr/explore/dataset/ratios_inpi_bce/information/), qui les donne case par case de la liasse fiscale. Deux pièges : la « vétusté » y mesure la part *non* amortie des immobilisations, et l'« autonomie financière » des comptes simplifiés y est calculée avec les dettes. L'application ne juge donc pas ce second ratio, et indique l'autonomie habituelle quand elle peut la recalculer.
@@ -84,6 +102,7 @@ Les ratios de l'entreprise restent affichés. Vous pouvez aussi importer vous-m�
 ## Limites
 
 - Projet étudiant, en version initiale. Les tests automatiques utilisent des données fictives, et l'application a été essayée sur quelques vraies sociétés : recoupez les résultats avec les comptes déposés.
+- La lecture des FEC n'a été testée que sur des fichiers fictifs : comparez les premiers résultats avec la liasse.
 - Les données sectorielles peuvent être plus anciennes que les comptes. L'écart est affiché.
 - Dans la source, un zéro peut cacher une donnée manquante. L'application le signale.
 - La comparaison est peu pertinente pour une holding ou des comptes consolidés.
@@ -93,11 +112,14 @@ Les ratios de l'entreprise restent affichés. Vous pouvez aussi importer vous-m�
 
 | Fichier | Rôle |
 |---|---|
-| `app.py` | Interface Streamlit |
+| `app.py` | Interface Streamlit : choix et saisies |
+| `comparateur/affichage.py` | Affichage d'une analyse, graphiques |
+| `comparateur/fec.py` | Lecture des FEC en mémoire, ratios depuis les soldes |
 | `comparateur/analyse.py` | Calculs, positions, alertes, export |
 | `comparateur/donnees.py` | API, cache et requêtes SQL (DuckDB) |
 | `comparateur/ratios.py` | Ratios suivis et sens de lecture |
-| `demo/creer_demo.py` | Génération des données fictives |
+| `comparateur/naf2025.json` | Correspondance indicative entre NAF 2025 et ancienne NAF |
+| `demo/` | Génération des données et des FEC fictifs |
 
 Pour contribuer, voir [CONTRIBUTING.md](CONTRIBUTING.md). Historique : [CHANGELOG.md](CHANGELOG.md).
 

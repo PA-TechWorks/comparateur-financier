@@ -4,3 +4,8 @@ __pycache__/
 data/
 .coverage
 .ruff_cache/
+# Fichiers comptables : jamais publiés
+*[Ff][Ee][Cc][0-9]*.*
+*.fec
+/fec/
+/FEC/
